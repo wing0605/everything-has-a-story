@@ -1,0 +1,515 @@
+import React, { useState, useEffect } from 'react';
+import { useStory } from '../../context/StoryContext';
+import { SAMPLE_TRENDS_BY_MODE, STYLE_MODES } from '../../data/defaultData';
+import { StoryStyleMode, TrendItem, AdaptationAngle } from '../../types/story';
+import {
+  Search,
+  Sparkles,
+  Globe,
+  PenTool,
+  ArrowRight,
+  ExternalLink,
+  RotateCw,
+  BookmarkCheck,
+  CheckCircle2,
+  FileText,
+  AlertCircle,
+} from 'lucide-react';
+
+export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
+  onOpenApiConfig,
+}) => {
+  const { currentProject, updateProject, setActiveStep, setStyleMode, apiConfig } = useStory();
+
+  const currentMode: StoryStyleMode = currentProject.styleMode || 'urban_realism';
+  const modeMeta = STYLE_MODES[currentMode];
+
+  const [mode, setMode] = useState<'search' | 'manual'>(currentProject.trendSource.mode || 'search');
+  const [category, setCategory] = useState<string>(
+    currentProject.trendSource.category || modeMeta.categories[0]?.id || 'social'
+  );
+  const [keyword, setKeyword] = useState<string>('');
+  const [trends, setTrends] = useState<TrendItem[]>(
+    SAMPLE_TRENDS_BY_MODE[currentMode] || SAMPLE_TRENDS_BY_MODE.urban_realism
+  );
+  const [selectedTrend, setSelectedTrend] = useState<TrendItem | undefined>(
+    currentProject.trendSource.selectedTrend || trends[0]
+  );
+  const [manualText, setManualText] = useState<string>(currentProject.trendSource.manualText || '');
+
+  const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [isAdapting, setIsAdapting] = useState<boolean>(false);
+  const [adaptError, setAdaptError] = useState<string | null>(null);
+  const [angles, setAngles] = useState<AdaptationAngle[]>(currentProject.adaptation.allAngles || []);
+  const [activeAngleIdx, setActiveAngleIdx] = useState<number>(0);
+
+  const handleChangeStyleMode = (newMode: StoryStyleMode) => {
+    setStyleMode(newMode);
+    const nextMeta = STYLE_MODES[newMode];
+    const nextSamples = SAMPLE_TRENDS_BY_MODE[newMode] || [];
+    setCategory(nextMeta.categories[0]?.id || 'social');
+    setTrends(nextSamples);
+    setSelectedTrend(nextSamples[0]);
+    setSearchError(null);
+    setAdaptError(null);
+  };
+
+  useEffect(() => {
+    if (
+      trends.length > 0 &&
+      !trends.some((t) => t.id === selectedTrend?.id) &&
+      !currentProject.trendSource.selectedTrend
+    ) {
+      setSelectedTrend(trends[0]);
+    }
+  }, [currentMode]);
+
+  const handleSearchTrends = async () => {
+    setIsSearching(true);
+    setSearchError(null);
+    try {
+      const res = await fetch('/api/search-trends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category,
+          keyword,
+          styleMode: currentMode,
+          apiConfig,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.trends) && data.trends.length > 0) {
+        setTrends(data.trends);
+        setSelectedTrend(data.trends[0]);
+      } else {
+        setSearchError(data.error || '未检索到更多相关热点，已保留当前精选列表');
+      }
+    } catch {
+      setSearchError('网络请求异常，请检查服务运行状态或接口配置');
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const handleAdaptStory = async () => {
+    if (mode === 'manual' && !manualText.trim()) {
+      setAdaptError('请先在左侧输入或粘贴一段真实素材');
+      return;
+    }
+    if (mode === 'search' && !selectedTrend) {
+      setAdaptError('请先从左侧列表选定一条真实素材');
+      return;
+    }
+
+    setIsAdapting(true);
+    setAdaptError(null);
+    try {
+      const res = await fetch('/api/adapt-story', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          trendTitle: selectedTrend?.title || '用户投喂素材',
+          trendSummary: selectedTrend?.summary || manualText,
+          userMaterial: mode === 'manual' ? manualText : undefined,
+          styleMode: currentMode,
+          apiConfig,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.angles) && data.angles.length > 0) {
+        setAngles(data.angles);
+        setActiveAngleIdx(0);
+        updateProject((prev) => ({
+          ...prev,
+          styleMode: currentMode,
+          trendSource: {
+            mode,
+            category,
+            selectedTrend: mode === 'search' ? selectedTrend : undefined,
+            manualText: mode === 'manual' ? manualText : '',
+          },
+          adaptation: {
+            selectedAngle: data.angles[0],
+            allAngles: data.angles,
+          },
+          storyDraft: {
+            ...prev.storyDraft,
+            title: data.angles[0].title,
+            protagonist: data.angles[0].protagonist,
+          },
+        }));
+      } else {
+        setAdaptError(data.error || '生成方案失败，请重试');
+      }
+    } catch {
+      setAdaptError('请求失败，请检查网络连接或接口配置');
+    } finally {
+      setIsAdapting(false);
+    }
+  };
+
+  const handleSelectAngleAndProceed = (angle: AdaptationAngle) => {
+    updateProject((prev) => ({
+      ...prev,
+      styleMode: currentMode,
+      adaptation: {
+        selectedAngle: angle,
+        allAngles: angles,
+      },
+      storyDraft: {
+        ...prev.storyDraft,
+        title: angle.title,
+        protagonist: angle.protagonist,
+      },
+    }));
+    setActiveStep(2);
+  };
+
+  const styleModeList = Object.values(STYLE_MODES);
+  const currentAngle = angles[activeAngleIdx] || angles[0];
+
+  return (
+    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+      {/* Compact Top Control Bar: Style Mode Strip + Mode Toggle + Generate CTA */}
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {styleModeList.map((item) => {
+            const isActive = currentMode === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => handleChangeStyleMode(item.id)}
+                title={item.tagline}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-all border ${
+                  isActive
+                    ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 font-semibold'
+                    : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:border-stone-300'
+                }`}
+              >
+                {item.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center p-0.5 bg-stone-100 dark:bg-stone-800 rounded-lg">
+            <button
+              onClick={() => setMode('search')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'search'
+                  ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs'
+                  : 'text-stone-500 hover:text-stone-900'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5 text-amber-600" />
+              <span>联网热点</span>
+            </button>
+            <button
+              onClick={() => setMode('manual')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'manual'
+                  ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs'
+                  : 'text-stone-500 hover:text-stone-900'
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5 text-amber-600" />
+              <span>手动投喂</span>
+            </button>
+          </div>
+
+          <button
+            onClick={handleAdaptStory}
+            disabled={isAdapting || (mode === 'manual' && !manualText.trim()) || (mode === 'search' && !selectedTrend)}
+            className="flex items-center gap-1.5 px-4 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs rounded-lg transition-colors shadow-2xs disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${isAdapting ? 'animate-spin' : ''}`} />
+            <span>{isAdapting ? '生成方案中...' : `按「${modeMeta.shortLabel}」生成3视角`}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Split-Pane Workspace */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left Pane: Trend Source / Material Input (6 cols) */}
+        <div className="lg:col-span-6 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col min-h-0 overflow-hidden">
+          {mode === 'search' ? (
+            <>
+              {/* Compact Search Bar */}
+              <div className="space-y-2.5 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                    实时社会热点与事件素材库
+                  </span>
+                  <span className="text-2xs text-stone-400 truncate max-w-[240px]">
+                    {modeMeta.tagline}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {modeMeta.categories.map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => setCategory(c.id)}
+                      className={`px-2.5 py-1 text-2xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                        category === c.id
+                          ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 font-semibold'
+                          : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      placeholder={
+                        currentMode === 'ai_tutorial'
+                          ? '输入AI关键词 (如: MCP/工作流/Agent)'
+                          : currentMode === 'finance'
+                          ? '输入理财关键词 (如: 黄金/存款/提前还贷)'
+                          : '输入关键词进行 Google 联网搜索...'
+                      }
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleSearchTrends()}
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                  <button
+                    onClick={handleSearchTrends}
+                    disabled={isSearching}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 ${isSearching ? 'animate-spin' : ''}`} />
+                    <span>{isSearching ? '检索中...' : '全网检索'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {searchError && (
+                <div className="mt-2.5 p-2.5 bg-amber-50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-300 text-2xs rounded-lg border border-amber-200 dark:border-amber-900 flex items-center justify-between gap-2 shrink-0">
+                  <span className="flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{searchError}</span>
+                  </span>
+                  {onOpenApiConfig && (
+                    <button
+                      onClick={onOpenApiConfig}
+                      className="px-2 py-0.5 bg-amber-600 text-white rounded text-2xs shrink-0"
+                    >
+                      接口配置
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Scrollable Trend List */}
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pt-3 pr-1">
+                {trends.map((trend) => {
+                  const isSelected = selectedTrend?.id === trend.id;
+                  return (
+                    <div
+                      key={trend.id}
+                      onClick={() => setSelectedTrend(trend)}
+                      className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all ${
+                        isSelected
+                          ? 'border-amber-600 dark:border-amber-500 bg-amber-50/40 dark:bg-amber-950/15 ring-1 ring-amber-600/20'
+                          : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 bg-stone-50/40 dark:bg-stone-900/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 leading-snug">
+                          {trend.title}
+                        </h3>
+                        {isSelected && <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />}
+                      </div>
+
+                      <p className="mt-1.5 text-xs text-stone-600 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                        {trend.summary}
+                      </p>
+
+                      <div className="mt-2 pt-2 border-t border-stone-200/50 dark:border-stone-800/60 flex items-center justify-between gap-2 text-2xs text-stone-500">
+                        <span className="truncate">切入点：{trend.humanInterestAngle}</span>
+                        {trend.sources && trend.sources.length > 0 && (
+                          <a
+                            href={trend.sources[0].url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-0.5 text-amber-700 dark:text-amber-400 hover:underline shrink-0"
+                          >
+                            <span>信源</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col h-full min-h-0 space-y-3">
+              <div className="flex items-center justify-between shrink-0">
+                <label className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <FileText className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {currentMode === 'ai_tutorial'
+                      ? '投喂真实实验记录 / 工具文档 / 需求痛点'
+                      : '投喂真实事件见闻 / 新闻片段 / 亲身经历'}
+                  </span>
+                </label>
+                <span className="text-2xs text-stone-400 font-mono tabular-nums">{manualText.length} 字</span>
+              </div>
+
+              <textarea
+                placeholder={
+                  currentMode === 'ai_tutorial'
+                    ? '粘贴你的真实AI实验需求、报错日志或实用工作流说明...'
+                    : '粘贴你看到的新闻见闻、聊天截图记录或日常小事，右上角按钮将自动重构为短篇故事视角...'
+                }
+                value={manualText}
+                onChange={(e) => setManualText(e.target.value)}
+                className="flex-1 w-full p-4 text-sm bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500 leading-relaxed font-editorial-sans resize-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Right Pane: Tabbed 3 Adaptation Angles (6 cols) */}
+        <div className="lg:col-span-6 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col min-h-0 overflow-hidden">
+          {adaptError && (
+            <div className="mb-3 p-3 bg-rose-50 dark:bg-rose-950/20 text-rose-800 dark:text-rose-300 text-xs rounded-lg border border-rose-200 dark:border-rose-900 flex items-center justify-between gap-2 shrink-0">
+              <span className="flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{adaptError}</span>
+              </span>
+              {onOpenApiConfig && (
+                <button
+                  onClick={onOpenApiConfig}
+                  className="px-2.5 py-1 bg-rose-700 text-white rounded text-2xs font-semibold shrink-0"
+                >
+                  切换接口
+                </button>
+              )}
+            </div>
+          )}
+
+          {angles.length > 0 && currentAngle ? (
+            <>
+              {/* Angle Switcher Tabs */}
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto">
+                  {angles.map((angle, idx) => {
+                    const active = idx === activeAngleIdx;
+                    return (
+                      <button
+                        key={angle.angleId || idx}
+                        onClick={() => setActiveAngleIdx(idx)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                          active
+                            ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 font-semibold'
+                            : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 hover:text-stone-900'
+                        }`}
+                      >
+                        视角 0{idx + 1} · {angle.angleType.slice(0, 8)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-2xs text-amber-700 dark:text-amber-400 font-medium flex items-center gap-1 shrink-0">
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  <span>{currentProject.adaptation.selectedAngle?.angleId === currentAngle.angleId ? '当前选定' : '预览中'}</span>
+                </span>
+              </div>
+
+              {/* Scrollable Angle Details */}
+              <div className="flex-1 min-h-0 overflow-y-auto py-3 pr-1 space-y-3">
+                <div className="text-2xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+                  {currentAngle.angleType}
+                </div>
+
+                <h3 className="text-xl font-bold text-stone-900 dark:text-stone-100 font-editorial-serif leading-snug">
+                  {currentAngle.title}
+                </h3>
+
+                <div className="p-3 bg-stone-50 dark:bg-stone-800/60 rounded-lg text-xs space-y-1 border border-stone-200/50 dark:border-stone-800">
+                  <span className="text-stone-400 font-medium block">
+                    {currentMode === 'ai_tutorial' ? '目标受众与实战场景' : '主角人设与处境'}
+                  </span>
+                  <p className="text-stone-800 dark:text-stone-200 font-medium leading-relaxed">
+                    {currentAngle.protagonist}
+                  </p>
+                </div>
+
+                <div className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                  <span className="font-semibold text-stone-700 dark:text-stone-300">原型转化逻辑：</span>
+                  {currentAngle.prototypeConnection}
+                </div>
+
+                <div className="space-y-2 pt-1 text-xs text-stone-700 dark:text-stone-300">
+                  <div className="p-3 rounded-lg bg-amber-50/40 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/30">
+                    <span className="font-semibold text-amber-900 dark:text-amber-300 block mb-0.5">
+                      【起】切入铺垫
+                    </span>
+                    <p className="leading-relaxed">{currentAngle.threeActBeats?.setup}</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-stone-50 dark:bg-stone-800/40 border border-stone-200/60 dark:border-stone-800">
+                    <span className="font-semibold text-stone-900 dark:text-stone-100 block mb-0.5">
+                      【承】核心冲突推进
+                    </span>
+                    <p className="leading-relaxed">{currentAngle.threeActBeats?.confrontation}</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-stone-50 dark:bg-stone-800/40 border border-stone-200/60 dark:border-stone-800">
+                    <span className="font-semibold text-stone-900 dark:text-stone-100 block mb-0.5">
+                      【转合】余韵与留白
+                    </span>
+                    <p className="leading-relaxed">{currentAngle.threeActBeats?.resolution}</p>
+                  </div>
+                </div>
+
+                {currentAngle.coreAtmosphere && (
+                  <p className="text-2xs text-stone-500 italic">
+                    核心氛围要素：{currentAngle.coreAtmosphere}
+                  </p>
+                )}
+              </div>
+
+              {/* Docked Action Footer */}
+              <div className="pt-3 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between gap-3 shrink-0">
+                <span className="text-2xs text-stone-500 truncate">
+                  点击确认后将自动带入模块 02 生成细纲与正文
+                </span>
+                <button
+                  onClick={() => handleSelectAngleAndProceed(currentAngle)}
+                  className="px-5 py-2 bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>选定此角度并进入写作</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-6 space-y-3 text-stone-400">
+              <Sparkles className="w-8 h-8 text-amber-500/70" />
+              <div className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+                在左侧选定一条真实素材，然后点击右上角「生成3视角」
+              </div>
+              <p className="text-xs max-w-sm leading-relaxed">
+                系统将按当前体裁（{modeMeta.name}）提炼 3 套差异化的公众号成稿方案，供你对比筛选。
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

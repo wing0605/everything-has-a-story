@@ -1,0 +1,6 @@
+{
+  "name": "万物皆可故事·公众号全流程创作工作台",
+  "description": "集成 Google Search 联网热点实时检索与真实事件小说化改编的微信公众号全流程创作工作台，提供去AI味润色、封面插图工坊、微信富文本排版与一键打包发布。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
