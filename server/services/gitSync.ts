@@ -17,17 +17,64 @@ interface GitSyncMeta {
   userEmail?: string;
 }
 
+let cachedGitBin: string | null = null;
+
+function resolveGitBinary(): string {
+  if (cachedGitBin) return cachedGitBin;
+  const envBin = (process.env.GIT_BIN || '').trim();
+  if (envBin && fs.existsSync(envBin)) {
+    cachedGitBin = envBin;
+    return envBin;
+  }
+
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          'C:\\Program Files\\Git\\cmd\\git.exe',
+          'C:\\Program Files\\Git\\bin\\git.exe',
+          'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
+        ]
+      : [
+          '/usr/bin/git',
+          '/usr/local/bin/git',
+          '/usr/local/git/bin/git',
+          '/opt/homebrew/bin/git',
+          '/bin/git',
+        ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      cachedGitBin = candidate;
+      return candidate;
+    }
+  }
+  return 'git';
+}
+
 async function runGit(
   args: string[],
   cwd: string = GIT_SYNC_DIR,
   timeoutMs = 30_000
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const gitBin = resolveGitBinary();
+  const basePath = process.env.PATH || '';
+  const extraPath =
+    process.platform === 'win32'
+      ? ''
+      : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+  const mergedPath = extraPath
+    ? basePath
+      ? `${basePath}:${extraPath}`
+      : extraPath
+    : basePath;
+
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const { stdout, stderr } = await execFileAsync(gitBin, args, {
       cwd,
       timeout: timeoutMs,
       env: {
         ...process.env,
+        PATH: mergedPath,
         GIT_TERMINAL_PROMPT: '0',
       },
     });

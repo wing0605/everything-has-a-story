@@ -210,9 +210,11 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
             />
             <div className="min-w-0">
               <div className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
-                {gitStatus?.gitAvailable
+                {!gitStatus
+                  ? '正在检测服务器 Git 环境（或 /api/git/status 暂不可达）...'
+                  : gitStatus.gitAvailable
                   ? `${gitStatus.gitVersion} · ${gitStatus.initialized ? `已初始化 (${gitStatus.branch})` : '待绑定远端'}`
-                  : '未检测到本机 git 命令，请先安装 Git'}
+                  : '未检测到服务器 git 命令，请先在服务器安装 Git'}
               </div>
               <div className="text-2xs text-stone-500 font-mono truncate">
                 {gitStatus?.lastCommit
