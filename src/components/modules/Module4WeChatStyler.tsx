@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { WeChatTheme } from '../../types/story';
-import { generateWeChatInlineHtml } from '../../utils/wechatHtmlGenerator';
+import { generateWeChatInlineHtml, parseMarkdownBlocks } from '../../utils/wechatHtmlGenerator';
 import {
   Copy,
   Check,
@@ -13,31 +13,9 @@ import {
   MoreHorizontal,
   ChevronLeft,
   Type,
+  Image as ImageIcon,
+  Info,
 } from 'lucide-react';
-
-function renderInlineSegments(text: string): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, i) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={i} className="font-bold text-stone-950">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code
-          key={i}
-          className="px-1 py-0.5 bg-stone-100 text-amber-800 rounded text-[0.85em] font-mono"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
-  });
-}
 
 export const Module4WeChatStyler: React.FC = () => {
   const { currentProject, updateProject, setActiveStep } = useStory();
@@ -45,42 +23,54 @@ export const Module4WeChatStyler: React.FC = () => {
   const draft = currentProject.storyDraft;
   const illustrations = currentProject.illustrations || [];
 
-  const [leftTab, setLeftTab] = useState<'theme' | 'params'>('theme');
+  const [leftTab, setLeftTab] = useState<'theme' | 'params' | 'images'>('theme');
   const [copySuccess, setCopySuccess] = useState(false);
   const [copyHtmlCode, setCopyHtmlCode] = useState(false);
 
-  const themeOptions: { id: WeChatTheme; name: string; desc: string }[] = [
+  const themeOptions: { id: WeChatTheme; name: string; desc: string; swatch: string }[] = [
     {
       id: 'warm-paper',
       name: '深夜暖黄纸质书风',
       desc: '仿手工纸与古籍书页，温润耐看，适合故事长篇阅读',
+      swatch: '#B45309',
     },
     {
       id: 'magazine-mono',
       name: '杂志极简黑灰风',
       desc: '现代独立杂志排版，黑白对比克制，适合AI教程与理财专栏',
+      swatch: '#111111',
     },
     {
       id: 'literary-clean',
       name: '清新文艺留白风',
       desc: '开阔行间距与青黛点缀，适合修仙、微奇幻与随笔',
+      swatch: '#0F766E',
     },
   ];
 
+  // Single source of truth: phone preview renders the exact same inline HTML exported to WeChat
+  const generatedHtml = useMemo(
+    () => generateWeChatInlineHtml(currentProject),
+    [currentProject]
+  );
+
+  const blocks = useMemo(() => parseMarkdownBlocks(draft.content || ''), [draft.content]);
+  const articleIllustrations = illustrations.filter((ill) => ill.type === 'article');
+  const hasBase64Image = illustrations.some((ill) => ill.generatedImageUrl?.startsWith('data:image/'));
+
   const handleCopyRichText = async () => {
-    const html = generateWeChatInlineHtml(currentProject);
     const plainText = `${draft.title}\n\n${draft.content}`;
 
     try {
       if (navigator.clipboard && window.ClipboardItem) {
         const item = new ClipboardItem({
-          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/html': new Blob([generatedHtml], { type: 'text/html' }),
           'text/plain': new Blob([plainText], { type: 'text/plain' }),
         });
         await navigator.clipboard.write([item]);
       } else {
         const textarea = document.createElement('textarea');
-        textarea.value = html;
+        textarea.value = generatedHtml;
         document.body.appendChild(textarea);
         textarea.select();
         document.execCommand('copy');
@@ -89,7 +79,7 @@ export const Module4WeChatStyler: React.FC = () => {
       setCopySuccess(true);
       setTimeout(() => setCopySuccess(false), 3000);
     } catch {
-      navigator.clipboard.writeText(html);
+      navigator.clipboard.writeText(generatedHtml);
       setCopyHtmlCode(true);
       setTimeout(() => setCopyHtmlCode(false), 3000);
     }
@@ -105,51 +95,14 @@ export const Module4WeChatStyler: React.FC = () => {
     }));
   };
 
-  const coverImage = illustrations.find((ill) => ill.type === 'cover');
-  const articleIllustrations = illustrations.filter(
-    (ill) => ill.type === 'article' && ill.generatedImageUrl
-  );
-
-  const rawLines = (draft.content || '').split('\n');
-  const blocks: { type: 'code' | 'heading' | 'quote' | 'list' | 'paragraph'; text: string }[] = [];
-  let inCode = false;
-  let codeBuf: string[] = [];
-
-  for (const line of rawLines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```')) {
-      if (!inCode) {
-        inCode = true;
-        codeBuf = [];
-      } else {
-        inCode = false;
-        blocks.push({ type: 'code', text: codeBuf.join('\n') });
-      }
-      continue;
-    }
-    if (inCode) {
-      codeBuf.push(line);
-      continue;
-    }
-    if (!trimmed) continue;
-    if (/^#{1,3}\s+/.test(trimmed)) {
-      blocks.push({ type: 'heading', text: trimmed.replace(/^#{1,3}\s+/, '') });
-    } else if (trimmed.startsWith('>')) {
-      blocks.push({ type: 'quote', text: trimmed.replace(/^>\s*/, '') });
-    } else if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
-      blocks.push({ type: 'list', text: trimmed });
-    } else {
-      blocks.push({ type: 'paragraph', text: trimmed });
-    }
-  }
-
-  const disclaimerMap: Record<string, string> = {
-    finance: '声明：本文为个人理财观察与财商故事分享，所涉金额与案例仅供讨论，不构成任何具体投资建议，市场有风险，决策需谨慎。',
-    ai_tutorial: '声明：本文工作流及提示词均基于撰稿时实测整理，请根据实际业务场景校验结果并注意隐私脱敏。',
+  const updateIllustrationPosition = (illId: string, blockIdx: number | undefined) => {
+    updateProject((prev) => ({
+      ...prev,
+      illustrations: prev.illustrations.map((ill) =>
+        ill.id === illId ? { ...ill, insertAfterBlock: blockIdx } : ill
+      ),
+    }));
   };
-  const disclaimerText =
-    disclaimerMap[currentProject.styleMode || 'urban_realism'] ||
-    '声明：本文系基于真实社会热点及人物见闻进行小说化艺术创作，人物与部分场景系虚构脱敏处理。';
 
   return (
     <div className="flex flex-col gap-3 lg:h-full min-h-0">
@@ -157,10 +110,10 @@ export const Module4WeChatStyler: React.FC = () => {
       <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
-            微信公众号一键排版与拟真手机预览
+            微信公众号所见即所得排版与拟真手机预览
           </h2>
           <p className="text-2xs text-stone-500 truncate">
-            支持代码块、引用块、**扫读加粗** 内联样式转换，复制后可直接前往公众号后台 Ctrl+V 粘贴
+            预览与导出完全一致 · 支持表格、斜体、删除线、外链自动转微信脚注与自定义插图位置
           </p>
         </div>
 
@@ -225,10 +178,22 @@ export const Module4WeChatStyler: React.FC = () => {
               <Type className="w-3.5 h-3.5" />
               <span>段落与署名</span>
             </button>
+
+            <button
+              onClick={() => setLeftTab('images')}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+                leftTab === 'images'
+                  ? 'border-amber-600 text-amber-800 dark:text-amber-300'
+                  : 'border-transparent text-stone-500'
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>插图位置</span>
+            </button>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-            {leftTab === 'theme' ? (
+            {leftTab === 'theme' && (
               <>
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-stone-700 dark:text-stone-300">排版主题风格</div>
@@ -238,14 +203,20 @@ export const Module4WeChatStyler: React.FC = () => {
                       <button
                         key={th.id}
                         onClick={() => updateSetting('theme', th.id)}
-                        className={`w-full p-3 rounded-xl border text-left transition-all ${
+                        className={`w-full p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
                           isSelected
                             ? 'border-amber-600 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-600/20'
                             : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 bg-stone-50/40 dark:bg-stone-800/40'
                         }`}
                       >
-                        <div className="text-xs font-bold text-stone-900 dark:text-stone-100">{th.name}</div>
-                        <p className="mt-0.5 text-2xs text-stone-500 dark:text-stone-400">{th.desc}</p>
+                        <span
+                          className="w-4 h-4 rounded-full shrink-0 mt-0.5 border border-black/10"
+                          style={{ backgroundColor: th.swatch }}
+                        />
+                        <div>
+                          <div className="text-xs font-bold text-stone-900 dark:text-stone-100">{th.name}</div>
+                          <p className="mt-0.5 text-2xs text-stone-500 dark:text-stone-400">{th.desc}</p>
+                        </div>
                       </button>
                     );
                   })}
@@ -295,7 +266,9 @@ export const Module4WeChatStyler: React.FC = () => {
                   </div>
                 </div>
               </>
-            ) : (
+            )}
+
+            {leftTab === 'params' && (
               <>
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-stone-700 dark:text-stone-300 block">章节分割线样式</span>
@@ -345,7 +318,9 @@ export const Module4WeChatStyler: React.FC = () => {
 
                 <div className="space-y-3 pt-2 border-t border-stone-100 dark:border-stone-800">
                   <div>
-                    <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">署名作者</label>
+                    <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                      署名作者（微信上限 16 字）
+                    </label>
                     <input
                       type="text"
                       value={settings.authorName}
@@ -354,7 +329,9 @@ export const Module4WeChatStyler: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">公众号账号名</label>
+                    <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                      公众号账号名
+                    </label>
                     <input
                       type="text"
                       value={settings.accountName}
@@ -365,12 +342,61 @@ export const Module4WeChatStyler: React.FC = () => {
                 </div>
               </>
             )}
+
+            {leftTab === 'images' && (
+              <div className="space-y-3">
+                <div className="p-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-800 text-2xs text-stone-500 leading-relaxed flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    可在下方指定每张内文插图插在哪一段之后；也可直接在正文中独占一行输入 <code className="font-mono text-amber-700">[插图1]</code>、<code className="font-mono text-amber-700">[插图2]</code> 精准定位。
+                  </span>
+                </div>
+
+                {articleIllustrations.length === 0 ? (
+                  <p className="text-xs text-stone-400 py-4 text-center">暂无内文插图，请先在模块 03 生成或添加。</p>
+                ) : (
+                  articleIllustrations.map((ill, idx) => (
+                    <div
+                      key={ill.id}
+                      className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/40 dark:bg-stone-800/30 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
+                          插图 {idx + 1} · {ill.placement}
+                        </span>
+                      </div>
+                      <select
+                        value={ill.insertAfterBlock === undefined ? 'auto' : String(ill.insertAfterBlock)}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          updateIllustrationPosition(ill.id, v === 'auto' ? undefined : Number(v));
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                      >
+                        <option value="auto">智能均匀分配位置（默认）</option>
+                        {blocks.map((b, bIdx) => (
+                          <option key={bIdx} value={bIdx}>
+                            第 {bIdx + 1} 段后：{b.text.slice(0, 18) || `[${b.type}]`}...
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))
+                )}
+
+                {hasBase64Image && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-2xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                    提示：检测到部分图片为 Base64 格式，直接复制粘贴到微信后台可能被过滤。建议前往模块 05 使用「一键推送微信草稿箱」自动转存微信素材库，或下载原图手动上传。
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Right Preview (7 cols): Viewport-fit Phone Frame */}
+        {/* Right Preview (7 cols): Exact WYSIWYG Phone Frame */}
         <div className="lg:col-span-7 flex items-center justify-center min-h-[540px] lg:min-h-0 lg:h-full overflow-hidden">
-          <div className="w-full max-w-[380px] h-full max-h-[670px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
+          <div className="w-full max-w-[388px] h-full max-h-[680px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
             <div className="w-full flex-1 min-h-0 rounded-[32px] overflow-hidden bg-white text-stone-900 border border-stone-200 flex flex-col">
               <div className="bg-white/95 px-5 pt-2.5 pb-1 flex items-center justify-between text-2xs font-semibold text-stone-800 shrink-0">
                 <span>09:41</span>
@@ -389,109 +415,20 @@ export const Module4WeChatStyler: React.FC = () => {
                 <MoreHorizontal className="w-4 h-4 text-stone-600" />
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4 selection:bg-amber-100">
-                <div>
-                  <h1 className="text-lg font-bold font-editorial-serif text-stone-900 leading-snug">
-                    {draft.title || currentProject.title}
-                  </h1>
-                  <div className="mt-2 flex items-center justify-between text-2xs text-stone-500">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-amber-700">{settings.authorName || '老陈'}</span>
-                      <span>{settings.accountName || '市井小说家'}</span>
-                    </div>
-                    <span className="px-2 py-0.5 bg-blue-50 text-blue-600 rounded font-medium">关注</span>
-                  </div>
-                </div>
+              <div className="flex-1 min-h-0 overflow-y-auto bg-white">
+                <div dangerouslySetInnerHTML={{ __html: generatedHtml }} />
 
-                {settings.showCoverInBody && coverImage?.generatedImageUrl && (
-                  <img
-                    src={coverImage.generatedImageUrl}
-                    alt="封面"
-                    className="w-full h-auto rounded-lg object-cover"
-                  />
-                )}
-
-                <div
-                  className={`space-y-3.5 font-editorial-serif ${
-                    settings.fontSize === '15px'
-                      ? 'text-[15px]'
-                      : settings.fontSize === '17px'
-                      ? 'text-[17px]'
-                      : 'text-[16px]'
-                  }`}
-                  style={{ lineHeight: settings.lineHeight }}
-                >
-                  {blocks.map((block, idx) => {
-                    const shouldInsertIll = (idx === 3 || idx === 8) && articleIllustrations.length > 0;
-                    const ill = shouldInsertIll ? articleIllustrations[idx === 3 ? 0 : 1] : null;
-                    return (
-                      <React.Fragment key={idx}>
-                        {block.type === 'code' && (
-                          <pre className="bg-stone-900 text-stone-100 p-3 rounded-lg text-xs font-mono leading-relaxed whitespace-pre-wrap break-words">
-                            {block.text}
-                          </pre>
-                        )}
-                        {block.type === 'heading' && (
-                          <h2 className="text-base font-bold text-amber-800 pt-1">{block.text}</h2>
-                        )}
-                        {block.type === 'quote' && (
-                          <blockquote className="p-2.5 bg-amber-50/70 border-l-2 border-amber-600 text-xs text-stone-700 leading-relaxed rounded-r">
-                            {renderInlineSegments(block.text)}
-                          </blockquote>
-                        )}
-                        {block.type === 'list' && (
-                          <p className="text-stone-800 pl-2">{renderInlineSegments(block.text)}</p>
-                        )}
-                        {block.type === 'paragraph' && (
-                          <p
-                            className="text-stone-800 text-justify tracking-wide"
-                            style={{ textIndent: settings.indent ? '2em' : '0' }}
-                          >
-                            {renderInlineSegments(block.text)}
-                          </p>
-                        )}
-
-                        {ill?.generatedImageUrl && (
-                          <div className="my-4 text-center">
-                            <img
-                              src={ill.generatedImageUrl}
-                              alt={ill.sceneDescription}
-                              className="rounded-lg w-full object-cover"
-                            />
-                            <p className="text-2xs text-stone-400 mt-1 italic">{ill.sceneDescription}</p>
-                          </div>
-                        )}
-
-                        {idx === Math.floor(blocks.length / 2) && settings.dividerStyle !== 'none' && (
-                          <div className="my-4 text-center text-xs text-stone-400">
-                            {settings.dividerStyle === 'hairline' && (
-                              <div className="w-16 h-px bg-stone-300 mx-auto" />
-                            )}
-                            {settings.dividerStyle === 'asterisk' && <span>* * *</span>}
-                            {settings.dividerStyle === 'diamond' && <span>◆ ◆ ◆</span>}
-                          </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-
-                {currentProject.publishAudit?.interactiveQuestion && (
-                  <div className="p-3 bg-amber-50/70 border-l-2 border-amber-600 rounded-r-lg text-xs space-y-1">
-                    <span className="font-bold text-amber-900 block">✦ 读者互动：</span>
-                    <p className="text-stone-700 leading-relaxed">{currentProject.publishAudit.interactiveQuestion}</p>
-                  </div>
-                )}
-
-                <div className="pt-3 border-t border-dashed border-stone-200 text-center text-2xs text-stone-400 leading-relaxed">
-                  {disclaimerText}
-                </div>
-
-                <div className="pt-4 pb-2 flex items-center justify-between text-2xs text-stone-400 border-t border-stone-100">
+                <div className="px-5 pt-3 pb-4 flex items-center justify-between text-2xs text-stone-400 border-t border-stone-100">
                   <span>阅读 10万+</span>
                   <div className="flex items-center gap-3">
-                    <span className="flex items-center gap-1"><ThumbsUp className="w-3 h-3" />2384</span>
-                    <span className="flex items-center gap-1"><Heart className="w-3 h-3" />920</span>
+                    <span className="flex items-center gap-1">
+                      <ThumbsUp className="w-3 h-3" />
+                      2384
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Heart className="w-3 h-3" />
+                      920
+                    </span>
                     <Share2 className="w-3 h-3" />
                   </div>
                 </div>

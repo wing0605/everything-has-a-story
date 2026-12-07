@@ -11,6 +11,12 @@ import {
   RotateCw,
   RotateCcw,
   Sliders,
+  KeyRound,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
 } from 'lucide-react';
 
 interface EnvStatus {
@@ -21,6 +27,61 @@ interface EnvStatus {
   hasUniversalImageEndpoint: boolean;
 }
 
+const OPEN_API_PRESETS = [
+  {
+    label: 'DeepSeek',
+    provider: 'universal' as const,
+    baseUrl: 'https://api.deepseek.com/v1',
+    textModel: 'deepseek-chat',
+  },
+  {
+    label: '通义千问 Qwen',
+    provider: 'universal' as const,
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    textModel: 'qwen-plus',
+  },
+  {
+    label: '硅基流动 SiliconFlow',
+    provider: 'universal' as const,
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    textModel: 'deepseek-ai/DeepSeek-V3',
+    imageEndpoint: 'https://api.siliconflow.cn/v1/images/generations',
+    imageModel: 'Kwai-Kolors/Kolors',
+  },
+  {
+    label: 'Kimi (Moonshot)',
+    provider: 'universal' as const,
+    baseUrl: 'https://api.moonshot.cn/v1',
+    textModel: 'moonshot-v1-8k',
+  },
+  {
+    label: '智谱 GLM',
+    provider: 'universal' as const,
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    textModel: 'glm-4-flash',
+  },
+  {
+    label: 'OpenAI 官方',
+    provider: 'universal' as const,
+    baseUrl: 'https://api.openai.com/v1',
+    textModel: 'gpt-4o-mini',
+    imageEndpoint: 'https://api.openai.com/v1/images/generations',
+    imageModel: 'dall-e-3',
+  },
+  {
+    label: 'OpenRouter',
+    provider: 'universal' as const,
+    baseUrl: 'https://openrouter.ai/api/v1',
+    textModel: 'google/gemini-2.5-flash',
+  },
+  {
+    label: '本地 Ollama',
+    provider: 'universal' as const,
+    baseUrl: 'http://localhost:11434/v1',
+    textModel: 'qwen2.5:14b',
+  },
+];
+
 export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
   isOpen,
   onClose,
@@ -28,12 +89,15 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
   const { apiConfig, setApiConfig } = useStory();
   const [draftConfig, setDraftConfig] = useState<UniversalApiConfig>(apiConfig);
   const [envStatus, setEnvStatus] = useState<EnvStatus | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const [showImageKey, setShowImageKey] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setDraftConfig(apiConfig);
+      setDraftConfig({ ...DEFAULT_API_CONFIG, ...apiConfig });
       setTestResult(null);
       fetch('/api/config/env-status')
         .then((r) => r.json())
@@ -76,12 +140,14 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
     }
   };
 
-  const applyPreset = (preset: { baseUrl: string; model: string }) => {
+  const applyPreset = (preset: (typeof OPEN_API_PRESETS)[number]) => {
     setDraftConfig((prev) => ({
       ...prev,
       provider: 'universal',
       baseUrl: preset.baseUrl,
-      textModel: preset.model,
+      textModel: preset.textModel,
+      ...(preset.imageEndpoint ? { imageEndpoint: preset.imageEndpoint } : {}),
+      ...(preset.imageModel ? { imageModel: preset.imageModel } : {}),
     }));
   };
 
@@ -93,10 +159,10 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
           <div>
             <h3 className="text-lg font-bold text-stone-900 dark:text-stone-100 font-editorial-serif flex items-center gap-2">
               <Server className="w-4 h-4 text-amber-600" />
-              <span>通用 API 接口与模型引擎配置</span>
+              <span>开放 AI 接口配置（自填 API Key 即开即用）</span>
             </h3>
             <p className="text-xs text-stone-500 mt-1">
-              支持切换内置 Gemini 联网引擎或任意 OpenAI 兼容格式服务端接口（密钥由服务端 Secrets 环境变量安全托管）。
+              所有 AI 能力均支持自填 API Key：兼容 OpenAI 协议（DeepSeek / 通义千问 / 硅基流动 / Kimi / 智谱 / Ollama）及 Google Gemini。密钥仅存于当前浏览器本地。
             </p>
           </div>
           <button
@@ -110,47 +176,22 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
         {/* Provider Switch */}
         <div className="space-y-2">
           <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block">
-            接口引擎协议模式
+            开放接口协议类型
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
-              onClick={() =>
-                setDraftConfig((prev) => ({
-                  ...prev,
-                  provider: 'gemini',
-                  textModel: prev.textModel.startsWith('gemini-') ? prev.textModel : 'gemini-4-hydrogen',
-                }))
-              }
-              className={`p-3.5 rounded-xl border text-left transition-all ${
-                draftConfig.provider === 'gemini'
-                  ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/20 ring-1 ring-amber-600/20'
-                  : 'border-stone-200 dark:border-stone-800 hover:border-stone-300'
-              }`}
-            >
-              <div className="flex items-center justify-between text-xs font-bold text-stone-900 dark:text-stone-100">
-                <span className="flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-amber-600" />
-                  内置 Gemini + Google 搜索
-                </span>
-              </div>
-              <p className="text-2xs text-stone-500 mt-1">
-                原生支持 Google Search 实时热点接地检索与 Gemini 图像生成。
-              </p>
-            </button>
-
-            <button
+              type="button"
               onClick={() =>
                 setDraftConfig((prev) => ({
                   ...prev,
                   provider: 'universal',
                   baseUrl:
-                    prev.baseUrl ||
-                    envStatus?.defaultUniversalBaseUrl ||
-                    'https://api.openai.com/v1',
-                  textModel:
-                    prev.textModel.startsWith('gemini-')
-                      ? envStatus?.defaultUniversalModel || 'deepseek-chat'
-                      : prev.textModel,
+                    prev.baseUrl && !prev.baseUrl.includes('googleapis')
+                      ? prev.baseUrl
+                      : envStatus?.defaultUniversalBaseUrl || 'https://api.deepseek.com/v1',
+                  textModel: prev.textModel.startsWith('gemini-')
+                    ? envStatus?.defaultUniversalModel || 'deepseek-chat'
+                    : prev.textModel,
                 }))
               }
               className={`p-3.5 rounded-xl border text-left transition-all ${
@@ -162,34 +203,259 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
               <div className="flex items-center justify-between text-xs font-bold text-stone-900 dark:text-stone-100">
                 <span className="flex items-center gap-1.5">
                   <Sliders className="w-3.5 h-3.5 text-amber-600" />
-                  通用 OpenAI 兼容接口
+                  OpenAI 兼容开放接口（推荐）
                 </span>
               </div>
               <p className="text-2xs text-stone-500 mt-1">
-                转发至自定义 `/chat/completions` 接口（支持 DeepSeek、Qwen、Ollama、OneAPI 等）。
+                直连任意 `/chat/completions` 与 `/images/generations` 接口（DeepSeek、Qwen、硅基流动、OneAPI、Ollama 等）。
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setDraftConfig((prev) => ({
+                  ...prev,
+                  provider: 'gemini',
+                  textModel: prev.textModel.startsWith('gemini-') ? prev.textModel : 'gemini-2.5-flash',
+                  imageModel: prev.imageModel.includes('gemini')
+                    ? prev.imageModel
+                    : 'gemini-2.5-flash-image-preview',
+                }))
+              }
+              className={`p-3.5 rounded-xl border text-left transition-all ${
+                draftConfig.provider === 'gemini'
+                  ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/20 ring-1 ring-amber-600/20'
+                  : 'border-stone-200 dark:border-stone-800 hover:border-stone-300'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-stone-900 dark:text-stone-100">
+                <span className="flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-amber-600" />
+                  Google Gemini 开放 API
+                </span>
+              </div>
+              <p className="text-2xs text-stone-500 mt-1">
+                自填 Gemini API Key（可选代理地址），原生支持 Google Search 联网热点检索与 Gemini 生图。
               </p>
             </button>
           </div>
         </div>
 
-        {/* Built-in Gemini Options */}
-        {draftConfig.provider === 'gemini' ? (
-          <div className="space-y-4 p-4 bg-stone-50 dark:bg-stone-800/40 rounded-xl border border-stone-200 dark:border-stone-800">
-            <div>
-              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1.5">
-                Gemini 文本模型选择
-              </label>
-              <select
-                value={draftConfig.textModel}
-                onChange={(e) => setDraftConfig((prev) => ({ ...prev, textModel: e.target.value }))}
-                className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+        {/* Common API Key Input */}
+        <div className="p-4 bg-stone-50 dark:bg-stone-800/40 rounded-xl border border-stone-200 dark:border-stone-800 space-y-4">
+          {/* Quick Presets when Universal */}
+          {draftConfig.provider === 'universal' && (
+            <div className="space-y-1.5">
+              <span className="text-2xs text-stone-500 block">一键填入常用开放平台：</span>
+              <div className="flex flex-wrap gap-1.5">
+                {OPEN_API_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className="px-2.5 py-1 text-2xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md hover:border-amber-500 text-stone-700 dark:text-stone-300"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* API Key */}
+          <div>
+            <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 flex items-center justify-between mb-1">
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                <span>
+                  {draftConfig.provider === 'gemini' ? 'Gemini API Key' : '开放接口 API Key'}
+                </span>
+              </span>
+              <span className="text-2xs font-normal text-stone-400">
+                {draftConfig.provider === 'gemini'
+                  ? envStatus?.hasGeminiKey
+                    ? '留空将回退服务端 .env 密钥'
+                    : '仅保存在本地浏览器'
+                  : envStatus?.hasUniversalKey
+                  ? '留空将回退服务端 .env 密钥'
+                  : '本地 Ollama 可留空'}
+              </span>
+            </label>
+            <div className="relative">
+              <input
+                type={showKey ? 'text' : 'password'}
+                value={draftConfig.apiKey || ''}
+                onChange={(e) => setDraftConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+                placeholder={
+                  draftConfig.provider === 'gemini'
+                    ? '输入 AIza... 开头的 Gemini API Key'
+                    : '输入 sk-... API Key（本地 Ollama 可留空）'
+                }
+                className="w-full pl-3 pr-9 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                title={showKey ? '隐藏密钥' : '显示密钥'}
               >
-                <option value="gemini-4-hydrogen">gemini-4-hydrogen（极速均衡 · 推荐）</option>
-                <option value="gemini-4-neon">gemini-4-neon（复杂推理与深度长文）</option>
-                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite（轻量低配额消耗）</option>
-              </select>
+                {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Help for Beginners */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-stone-500">
+            <span>没有密钥？1 分钟即可申请（充几元能写几百篇）：</span>
+            <div className="flex items-center gap-3">
+              <a
+                href="https://platform.deepseek.com/api_keys"
+                target="_blank"
+                rel="noreferrer"
+                className="text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-0.5 font-medium"
+              >
+                DeepSeek 官网 <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href="https://cloud.siliconflow.cn/account/ak"
+                target="_blank"
+                rel="noreferrer"
+                className="text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-0.5 font-medium"
+              >
+                硅基流动（送额度） <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+
+          {/* Collapsible Advanced Settings */}
+          <div className="pt-2 border-t border-stone-200/70 dark:border-stone-700/70">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-semibold text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 py-1"
+            >
+              <span>高级参数（Base URL、自定义模型 ID、生图接口、温度与超时）</span>
+              {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {showAdvanced && (
+            <div className="space-y-4 pt-1">
+              {/* Base URL + Text Model */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                {draftConfig.provider === 'gemini'
+                  ? 'Gemini 代理地址（可选，留空走官方）'
+                  : '接口 Base URL'}
+              </label>
+              <input
+                type="text"
+                value={draftConfig.baseUrl || ''}
+                onChange={(e) => setDraftConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                placeholder={
+                  draftConfig.provider === 'gemini'
+                    ? '留空默认官方地址，可填反代 URL'
+                    : 'https://api.deepseek.com/v1'
+                }
+                className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
             </div>
 
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                文本模型 ID（可自由输入）
+              </label>
+              <input
+                type="text"
+                list={draftConfig.provider === 'gemini' ? 'gemini-text-models' : 'universal-text-models'}
+                value={draftConfig.textModel}
+                onChange={(e) => setDraftConfig((prev) => ({ ...prev, textModel: e.target.value }))}
+                placeholder={draftConfig.provider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat'}
+                className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
+              <datalist id="gemini-text-models">
+                <option value="gemini-2.5-flash" />
+                <option value="gemini-2.5-pro" />
+                <option value="gemini-2.0-flash" />
+              </datalist>
+              <datalist id="universal-text-models">
+                <option value="deepseek-chat" />
+                <option value="qwen-plus" />
+                <option value="gpt-4o-mini" />
+                <option value="deepseek-ai/DeepSeek-V3" />
+                <option value="moonshot-v1-8k" />
+                <option value="glm-4-flash" />
+              </datalist>
+            </div>
+          </div>
+
+          {/* Image Endpoint & Model */}
+          <div className="pt-2 border-t border-stone-200/70 dark:border-stone-700/70 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                  生图接口地址（可选，留空自动推导）
+                </label>
+                <input
+                  type="text"
+                  value={draftConfig.imageEndpoint || ''}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({ ...prev, imageEndpoint: e.target.value }))
+                  }
+                  placeholder={
+                    draftConfig.provider === 'gemini'
+                      ? '留空使用 Gemini 原生生图'
+                      : '如 https://api.siliconflow.cn/v1/images/generations'
+                  }
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                  生图模型 ID
+                </label>
+                <input
+                  type="text"
+                  value={draftConfig.imageModel || ''}
+                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, imageModel: e.target.value }))}
+                  placeholder={
+                    draftConfig.provider === 'gemini'
+                      ? 'gemini-2.5-flash-image-preview'
+                      : 'dall-e-3 / Kwai-Kolors/Kolors'
+                  }
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                独立生图 API Key（可选，如文本用 DeepSeek、生图用硅基流动时填写；留空复用上方 Key）
+              </label>
+              <div className="relative">
+                <input
+                  type={showImageKey ? 'text' : 'password'}
+                  value={draftConfig.imageApiKey || ''}
+                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, imageApiKey: e.target.value }))}
+                  placeholder="留空则默认复用上方文本 API Key"
+                  className="w-full pl-3 pr-9 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowImageKey((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                >
+                  {showImageKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Search / Temperature / Timeout */}
+          {draftConfig.provider === 'gemini' ? (
             <label className="flex items-center justify-between text-xs cursor-pointer pt-1">
               <span className="text-stone-700 dark:text-stone-300">
                 模块 1 启用 Google Search 实时联网搜索接地
@@ -203,128 +469,15 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                 className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
               />
             </label>
-
-            <div className="text-2xs text-stone-500 pt-1">
-              {envStatus?.hasGeminiKey
-                ? '已检测到服务端环境变量 GEMINI_API_KEY。'
-                : '服务端未检测到有效 GEMINI_API_KEY，请在 AI Studio 右侧「Settings > Secrets」中设置。'}
-            </div>
-          </div>
-        ) : (
-          /* Universal OpenAI-Compatible Options */
-          <div className="space-y-4 p-4 bg-stone-50 dark:bg-stone-800/40 rounded-xl border border-stone-200 dark:border-stone-800">
-            {/* Quick presets */}
-            <div className="space-y-1.5">
-              <span className="text-2xs text-stone-500 block">常用兼容端点快速填入：</span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({ baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' })
-                  }
-                  className="px-2.5 py-1 text-2xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md hover:border-amber-500"
-                >
-                  DeepSeek V3
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({
-                      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-                      model: 'qwen-plus',
-                    })
-                  }
-                  className="px-2.5 py-1 text-2xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md hover:border-amber-500"
-                >
-                  通义千问 Qwen
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' })
-                  }
-                  className="px-2.5 py-1 text-2xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md hover:border-amber-500"
-                >
-                  OpenAI 官方
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyPreset({ baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:14b' })
-                  }
-                  className="px-2.5 py-1 text-2xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-md hover:border-amber-500"
-                >
-                  本地 Ollama
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  接口 Base URL
-                </label>
-                <input
-                  type="text"
-                  value={draftConfig.baseUrl}
-                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                  placeholder="https://api.openai.com/v1"
-                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  文本模型 ID
-                </label>
-                <input
-                  type="text"
-                  value={draftConfig.textModel}
-                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, textModel: e.target.value }))}
-                  placeholder="gpt-4o-mini / deepseek-chat"
-                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  自定义生图接口路径（可选）
-                </label>
-                <input
-                  type="text"
-                  value={draftConfig.imageEndpoint}
-                  onChange={(e) =>
-                    setDraftConfig((prev) => ({ ...prev, imageEndpoint: e.target.value }))
-                  }
-                  placeholder="留空则默认使用内置 Gemini 生图"
-                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  自定义生图模型（可选）
-                </label>
-                <input
-                  type="text"
-                  value={draftConfig.imageModel}
-                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, imageModel: e.target.value }))}
-                  placeholder="dall-e-3 / flux-schnell"
-                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
               <div>
                 <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
                   外部检索 Webhook（可选）
                 </label>
                 <input
                   type="text"
-                  value={draftConfig.searchEndpoint}
+                  value={draftConfig.searchEndpoint || ''}
                   onChange={(e) =>
                     setDraftConfig((prev) => ({ ...prev, searchEndpoint: e.target.value }))
                   }
@@ -366,21 +519,17 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                   onChange={(e) =>
                     setDraftConfig((prev) => ({
                       ...prev,
-                      timeoutMs: parseInt(e.target.value, 10) || 30000,
+                      timeoutMs: parseInt(e.target.value, 10) || 60000,
                     }))
                   }
                   className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
                 />
               </div>
             </div>
-
-            <div className="text-2xs text-stone-500 pt-1">
-              {envStatus?.hasUniversalKey
-                ? '已检测到服务端 UNIVERSAL_API_KEY 密钥，将由服务端代理安全附带鉴权头。'
-                : '提示：如需对接鉴权云端接口，请在 AI Studio「Settings > Secrets」中配置 UNIVERSAL_API_KEY（本地无鉴权模型如 Ollama 可留空）。'}
+          )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Test Result Feedback */}
         {testResult && (

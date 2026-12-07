@@ -7,6 +7,9 @@ import { DraftDrawer } from './components/layout/DraftDrawer';
 import { ApiConfigModal } from './components/layout/ApiConfigModal';
 import { AccountModal } from './components/layout/AccountModal';
 import { GitHubSyncModal } from './components/layout/GitHubSyncModal';
+import { QuickDraftModal } from './components/layout/QuickDraftModal';
+import { OnboardingModal } from './components/layout/OnboardingModal';
+import { PersonaModal } from './components/layout/PersonaModal';
 import { Module1TrendHunter } from './components/modules/Module1TrendHunter';
 import { Module2StoryWriter } from './components/modules/Module2StoryWriter';
 import { Module3IllustrationStudio } from './components/modules/Module3IllustrationStudio';
@@ -14,11 +17,21 @@ import { Module4WeChatStyler } from './components/modules/Module4WeChatStyler';
 import { Module5PublishChecklist } from './components/modules/Module5PublishChecklist';
 
 const WorkbenchContent: React.FC = () => {
-  const { activeStep, setActiveStep, currentProject } = useStory();
+  const { activeStep, setActiveStep, currentProject, apiConfig } = useStory();
   const [isDraftsOpen, setIsDraftsOpen] = useState(false);
   const [isApiConfigOpen, setIsApiConfigOpen] = useState(false);
   const [isGitHubSyncOpen, setIsGitHubSyncOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
+  const [isQuickDraftOpen, setIsQuickDraftOpen] = useState(false);
+  const [isPersonaOpen, setIsPersonaOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
+    try {
+      const dismissed = localStorage.getItem('onboarding_dismissed_v1') === 'true';
+      return !dismissed && !apiConfig.apiKey;
+    } catch {
+      return false;
+    }
+  });
   const [isDark, setIsDark] = useState(() => {
     return localStorage.getItem('theme_preference') === 'dark';
   });
@@ -48,6 +61,8 @@ const WorkbenchContent: React.FC = () => {
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
         onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
         onOpenAccount={() => setIsAccountOpen(true)}
+        onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
+        onOpenOnboarding={() => setIsOnboardingOpen(true)}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
       />
@@ -74,6 +89,7 @@ const WorkbenchContent: React.FC = () => {
           <Sidebar
             onOpenApiConfig={() => setIsApiConfigOpen(true)}
             onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
+            onOpenPersona={() => setIsPersonaOpen(true)}
           />
         </div>
 
@@ -109,6 +125,25 @@ const WorkbenchContent: React.FC = () => {
       <ApiConfigModal isOpen={isApiConfigOpen} onClose={() => setIsApiConfigOpen(false)} />
       <GitHubSyncModal isOpen={isGitHubSyncOpen} onClose={() => setIsGitHubSyncOpen(false)} />
       <AccountModal isOpen={isAccountOpen} onClose={() => setIsAccountOpen(false)} />
+      <QuickDraftModal
+        isOpen={isQuickDraftOpen}
+        onClose={() => setIsQuickDraftOpen(false)}
+        onOpenApiConfig={() => setIsApiConfigOpen(true)}
+      />
+      <PersonaModal isOpen={isPersonaOpen} onClose={() => setIsPersonaOpen(false)} />
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={(dontShow) => {
+          if (dontShow) {
+            try {
+              localStorage.setItem('onboarding_dismissed_v1', 'true');
+            } catch {}
+          }
+          setIsOnboardingOpen(false);
+        }}
+        onOpenApiConfig={() => setIsApiConfigOpen(true)}
+        onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
+      />
     </div>
   );
 };

@@ -1,0 +1,41 @@
+# 微信公众号创作工作台 · Nginx 反向代理配置示例
+# 使用方式：复制到 /etc/nginx/sites-available/story-workbench.conf 并软链至 sites-enabled/
+# 随后执行：sudo nginx -t && sudo systemctl reload nginx
+
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    # 允许上传高清封面图与配图（后端限制为 25MB）
+    client_max_body_size 30m;
+
+    # SSE 流式写作专用路由：关闭代理缓冲，确保文字逐字实时输出
+    location /api/write-story-stream {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 300s;
+    }
+
+    # 常规 API 与静态前端路由
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_read_timeout 120s;
+    }
+}

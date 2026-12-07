@@ -1,14 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
   CreatorProfile,
-  GitHubUserSummary,
+  GitSyncStatus,
   LocalAccountSummary,
   LocalSaveStatus,
   StoryProject,
   StoryStyleMode,
   UniversalApiConfig,
+  WritingPersona,
 } from '../types/story';
-import { DEFAULT_API_CONFIG, DEFAULT_PROJECT, STYLE_MODES } from '../data/defaultData';
+import { DEFAULT_API_CONFIG, DEFAULT_PERSONA, DEFAULT_PROJECT, STYLE_MODES } from '../data/defaultData';
 
 interface RegisterLocalParams {
   username: string;
@@ -66,24 +67,24 @@ interface StoryContextType {
   logoutLocalAccount: () => Promise<void>;
   updateAccountProfile: (updates: UpdateLocalProfileParams) => Promise<CreatorProfile>;
   syncNowToLocalDisk: () => Promise<void>;
-  // GitHub Session (in-memory session token only)
-  githubSessionToken: string;
-  githubUser: GitHubUserSummary | null;
-  githubAuthMode: 'oauth' | 'token' | 'none';
-  githubOAuthConfigured: boolean;
-  githubHasServerToken: boolean;
-  githubCallbackUrl: string;
+  // Beginner / Pro UX mode & Personal Writing Persona
+  isProMode: boolean;
+  setIsProMode: (val: boolean) => void;
+  persona: WritingPersona;
+  setPersona: (persona: WritingPersona) => void;
+  // Local Git CLI Sync
+  gitStatus: GitSyncStatus | null;
   selectedGitHubRepo: string;
-  setSelectedGitHubRepo: (repoFullName: string) => void;
-  refreshGitHubStatus: () => Promise<void>;
-  connectGitHubOAuth: () => Promise<{ ok: boolean; error?: string }>;
-  disconnectGitHub: () => Promise<void>;
+  setSelectedGitHubRepo: (repoUrl: string) => void;
+  refreshGitStatus: () => Promise<void>;
 }
 
 const STORAGE_KEY_GUEST_PROJECTS = 'wechat_story_workbench_projects_v1';
 const STORAGE_KEY_CURRENT_ID = 'wechat_story_workbench_current_id_v1';
 const STORAGE_KEY_API_CONFIG = 'wechat_story_workbench_api_config_v1';
 const STORAGE_KEY_GITHUB_REPO = 'wechat_story_workbench_gh_repo_v1';
+const STORAGE_KEY_PERSONA = 'wechat_story_workbench_persona_v1';
+const STORAGE_KEY_PRO_MODE = 'wechat_story_workbench_pro_mode_v1';
 
 const getAccountStorageKey = (uid: string) => `wechat_story_workbench_projects_acc_${uid}`;
 
@@ -202,13 +203,40 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [saveStatus, setSaveStatus] = useState<LocalSaveStatus>('browser-only');
   const [saveError, setSaveError] = useState<string>('');
 
-  // GitHub state (sessionToken held strictly in React state memory)
-  const [githubSessionToken, setGithubSessionToken] = useState('');
-  const [githubUser, setGithubUser] = useState<GitHubUserSummary | null>(null);
-  const [githubAuthMode, setGithubAuthMode] = useState<'oauth' | 'token' | 'none'>('none');
-  const [githubOAuthConfigured, setGithubOAuthConfigured] = useState(false);
-  const [githubHasServerToken, setGithubHasServerToken] = useState(false);
-  const [githubCallbackUrl, setGithubCallbackUrl] = useState('');
+  // Beginner vs Pro UX mode (default Beginner = false for zero-friction onboarding)
+  const [isProMode, setIsProModeState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_PRO_MODE) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const setIsProMode = (val: boolean) => {
+    setIsProModeState(val);
+    try {
+      localStorage.setItem(STORAGE_KEY_PRO_MODE, String(val));
+    } catch {}
+  };
+
+  // Personal Writing Persona (remembers identity, audience, tone)
+  const [persona, setPersonaState] = useState<WritingPersona>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_PERSONA);
+      if (saved) return { ...DEFAULT_PERSONA, ...JSON.parse(saved) };
+    } catch {}
+    return DEFAULT_PERSONA;
+  });
+
+  const setPersona = (next: WritingPersona) => {
+    setPersonaState(next);
+    try {
+      localStorage.setItem(STORAGE_KEY_PERSONA, JSON.stringify(next));
+    } catch {}
+  };
+
+  // Local Git CLI status
+  const [gitStatus, setGitStatus] = useState<GitSyncStatus | null>(null);
   const [selectedGitHubRepo, setSelectedGitHubRepoState] = useState(() => {
     try {
       return localStorage.getItem(STORAGE_KEY_GITHUB_REPO) || '';
@@ -582,105 +610,26 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [buildLocalHeaders]
   );
 
-  // GitHub status check
-  const refreshGitHubStatus = useCallback(
-    async (overrideToken?: string) => {
-      try {
-        const tok = overrideToken ?? githubSessionToken;
-        const headers: Record<string, string> = {};
-        if (tok) headers['Authorization'] = `Bearer ${tok}`;
-
-        const res = await fetch('/api/github/status', { headers });
-        const data = await res.json();
-        setGithubAuthMode(data.authMode || 'none');
-        setGithubOAuthConfigured(Boolean(data.oauthConfigured));
-        setGithubHasServerToken(Boolean(data.hasServerToken));
-        setGithubUser(data.user || null);
-        if (data.callbackUrls?.currentOriginCallback) {
-          setGithubCallbackUrl(data.callbackUrls.currentOriginCallback);
-        }
-      } catch (err) {
-        console.warn('Failed to fetch GitHub status:', err);
+  // Local Git CLI status check
+  const refreshGitStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/git/status');
+      const data: GitSyncStatus = await res.json();
+      setGitStatus(data);
+      if (data.remoteUrl) {
+        setSelectedGitHubRepoState(data.remoteUrl);
+        try {
+          localStorage.setItem(STORAGE_KEY_GITHUB_REPO, data.remoteUrl);
+        } catch {}
       }
-    },
-    [githubSessionToken]
-  );
+    } catch (err) {
+      console.warn('Failed to fetch Git status:', err);
+    }
+  }, []);
 
   useEffect(() => {
-    refreshGitHubStatus();
-  }, [refreshGitHubStatus]);
-
-  const connectGitHubOAuth = async (): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const res = await fetch('/api/auth/github/url');
-      const data = await res.json();
-      if (!data.success || !data.url) {
-        return { ok: false, error: data.error || '无法生成 GitHub 授权地址' };
-      }
-
-      return await new Promise((resolve) => {
-        const width = 560;
-        const height = 700;
-        const left = window.screenX + (window.outerWidth - width) / 2;
-        const top = window.screenY + (window.outerHeight - height) / 2;
-        const popup = window.open(
-          data.url,
-          'github_oauth_popup',
-          `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`
-        );
-
-        if (!popup) {
-          resolve({ ok: false, error: '浏览器拦截了授权弹窗，请允许本站弹出窗口后重试' });
-          return;
-        }
-
-        const timeout = window.setTimeout(() => {
-          window.removeEventListener('message', onMessage);
-          resolve({ ok: false, error: 'GitHub 授权超时，请重试' });
-        }, 120000);
-
-        const onMessage = async (event: MessageEvent) => {
-          if (event.data?.type !== 'GITHUB_OAUTH_SUCCESS' || !event.data?.exchangeCode) return;
-          window.clearTimeout(timeout);
-          window.removeEventListener('message', onMessage);
-
-          try {
-            const exRes = await fetch('/api/auth/github/exchange', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ exchangeCode: event.data.exchangeCode }),
-            });
-            const exData = await exRes.json();
-            if (!exData.success || !exData.sessionToken) {
-              resolve({ ok: false, error: exData.error || '换取 GitHub 会话失败' });
-              return;
-            }
-            setGithubSessionToken(exData.sessionToken);
-            setGithubUser(exData.user || null);
-            setGithubAuthMode('oauth');
-            await refreshGitHubStatus(exData.sessionToken);
-            resolve({ ok: true });
-          } catch (err: any) {
-            resolve({ ok: false, error: err?.message || 'GitHub 授权回调处理失败' });
-          }
-        };
-
-        window.addEventListener('message', onMessage);
-      });
-    } catch (err: any) {
-      return { ok: false, error: err?.message || '发起 GitHub OAuth 失败' };
-    }
-  };
-
-  const disconnectGitHub = async () => {
-    try {
-      const headers: Record<string, string> = {};
-      if (githubSessionToken) headers['Authorization'] = `Bearer ${githubSessionToken}`;
-      await fetch('/api/github/logout', { method: 'POST', headers });
-    } catch {}
-    setGithubSessionToken('');
-    await refreshGitHubStatus('');
-  };
+    refreshGitStatus();
+  }, [refreshGitStatus]);
 
   const setApiConfig = (config: UniversalApiConfig) => {
     setApiConfigState(config);
@@ -949,17 +898,14 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         logoutLocalAccount,
         updateAccountProfile,
         syncNowToLocalDisk,
-        githubSessionToken,
-        githubUser,
-        githubAuthMode,
-        githubOAuthConfigured,
-        githubHasServerToken,
-        githubCallbackUrl,
+        isProMode,
+        setIsProMode,
+        persona,
+        setPersona,
+        gitStatus,
         selectedGitHubRepo,
         setSelectedGitHubRepo,
-        refreshGitHubStatus,
-        connectGitHubOAuth,
-        disconnectGitHub,
+        refreshGitStatus,
       }}
     >
       {children}

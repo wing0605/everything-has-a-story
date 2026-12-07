@@ -1,21 +1,17 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useStory } from '../../context/StoryContext';
-import { GitHubRepoItem } from '../../types/story';
 import { generateWeChatInlineHtml } from '../../utils/wechatHtmlGenerator';
 import {
   X,
-  Lock,
   GitBranch,
   UploadCloud,
   DownloadCloud,
-  Plus,
   RefreshCw,
   CheckCircle2,
   AlertCircle,
-  Copy,
-  Check,
-  ExternalLink,
-  LogOut,
+  Terminal,
+  Save,
+  FolderGit2,
 } from 'lucide-react';
 
 export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({
@@ -26,103 +22,69 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
     currentProject,
     projects,
     mergePulledProjects,
-    githubSessionToken,
-    githubUser,
-    githubAuthMode,
-    githubOAuthConfigured,
-    githubHasServerToken,
-    githubCallbackUrl,
-    selectedGitHubRepo,
+    gitStatus,
+    refreshGitStatus,
     setSelectedGitHubRepo,
-    refreshGitHubStatus,
-    connectGitHubOAuth,
-    disconnectGitHub,
   } = useStory();
 
-  const [repos, setRepos] = useState<GitHubRepoItem[]>([]);
-  const [newRepoName, setNewRepoName] = useState('wechat-stories-private');
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [branch, setBranch] = useState('main');
+  const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
   const [commitMessage, setCommitMessage] = useState('');
-  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
-  const [copiedCallback, setCopiedCallback] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
-
-  const authHeaders = useCallback((): Record<string, string> => {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (githubSessionToken) {
-      h['Authorization'] = `Bearer ${githubSessionToken}`;
-    }
-    return h;
-  }, [githubSessionToken]);
-
-  const loadRepos = useCallback(async () => {
-    if (githubAuthMode === 'none') return;
-    setIsLoadingRepos(true);
-    try {
-      const res = await fetch('/api/github/repos', { headers: authHeaders() });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.repos)) {
-        setRepos(data.repos);
-        if (!selectedGitHubRepo && data.repos.length > 0) {
-          const privateFirst = data.repos.find((r: GitHubRepoItem) => r.private) || data.repos[0];
-          setSelectedGitHubRepo(privateFirst.fullName);
-        }
-      }
-    } catch (err) {
-      console.warn('Load repos error:', err);
-    } finally {
-      setIsLoadingRepos(false);
-    }
-  }, [authHeaders, githubAuthMode, selectedGitHubRepo, setSelectedGitHubRepo]);
+  const [cmdLog, setCmdLog] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
       setFeedback(null);
-      refreshGitHubStatus();
-      if (githubAuthMode !== 'none') {
-        loadRepos();
-      }
+      refreshGitStatus();
     }
-  }, [isOpen, githubAuthMode]);
+  }, [isOpen, refreshGitStatus]);
+
+  useEffect(() => {
+    if (gitStatus) {
+      if (gitStatus.remoteUrl) setRemoteUrl(gitStatus.remoteUrl);
+      if (gitStatus.branch) setBranch(gitStatus.branch);
+      if (gitStatus.userName) setUserName(gitStatus.userName);
+      if (gitStatus.userEmail) setUserEmail(gitStatus.userEmail);
+    }
+  }, [gitStatus]);
 
   if (!isOpen) return null;
 
-  const isConnected = githubAuthMode !== 'none';
-
-  const handleConnectOAuth = async () => {
-    setIsBusy(true);
-    setFeedback(null);
-    const res = await connectGitHubOAuth();
-    if (res.ok) {
-      setFeedback({ ok: true, msg: 'GitHub 授权成功！正在加载你的私有仓库列表。' });
-      await loadRepos();
-    } else {
-      setFeedback({ ok: false, msg: res.error || '连接 GitHub 失败' });
-    }
-    setIsBusy(false);
-  };
-
-  const handleCreatePrivateRepo = async (e: React.FormEvent) => {
+  const handleConfigureRepo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRepoName.trim()) return;
+    if (!remoteUrl.trim()) {
+      setFeedback({ ok: false, msg: '请输入 Git 远程仓库地址（SSH 或 HTTPS）' });
+      return;
+    }
     setIsBusy(true);
     setFeedback(null);
+    setCmdLog('');
     try {
-      const res = await fetch('/api/github/create-repo', {
+      const res = await fetch('/api/git/configure', {
         method: 'POST',
-        headers: authHeaders(),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newRepoName.trim(),
-          description: '万物皆可故事 · 公众号全流程创作草稿与排版私有备份仓库',
+          remoteUrl: remoteUrl.trim(),
+          branch: branch.trim() || 'main',
+          userName: userName.trim(),
+          userEmail: userEmail.trim(),
         }),
       });
       const data = await res.json();
-      if (data.success && data.repo) {
-        setRepos((prev) => [data.repo, ...prev.filter((r) => r.fullName !== data.repo.fullName)]);
-        setSelectedGitHubRepo(data.repo.fullName);
-        setFeedback({ ok: true, msg: `已成功创建私有仓库：${data.repo.fullName}` });
+      if (data.log) setCmdLog(data.log);
+      if (data.success) {
+        setSelectedGitHubRepo(remoteUrl.trim());
+        await refreshGitStatus();
+        setFeedback({
+          ok: Boolean(data.remoteReachable),
+          msg: data.message || 'Git 仓库配置已保存',
+        });
       } else {
-        setFeedback({ ok: false, msg: data.error || '创建私有仓库失败' });
+        setFeedback({ ok: false, msg: data.error || '配置 Git 仓库失败' });
       }
     } catch (err: any) {
       setFeedback({ ok: false, msg: err?.message || '网络请求异常' });
@@ -132,36 +94,25 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
   };
 
   const handlePushProjects = async (targetProjects: typeof projects) => {
-    if (!selectedGitHubRepo) {
-      setFeedback({ ok: false, msg: '请先选择或创建一个目标私有仓库。' });
+    if (!remoteUrl.trim()) {
+      setFeedback({ ok: false, msg: '请先填写并绑定远程 Git 仓库地址。' });
       return;
     }
     setIsBusy(true);
     setFeedback(null);
+    setCmdLog('');
     try {
-      const items = targetProjects.map((p) => {
-        // Strip base64 images inside project.json if excessively large so GitHub Contents API stays snappy
-        const slimProject = {
-          ...p,
-          illustrations: (p.illustrations || []).map((ill) => ({
-            ...ill,
-            generatedImageUrl:
-              ill.generatedImageUrl && ill.generatedImageUrl.length > 350000
-                ? ''
-                : ill.generatedImageUrl,
-          })),
-        };
-        return {
-          project: slimProject,
-          wechatHtml: generateWeChatInlineHtml(p),
-        };
-      });
+      const items = targetProjects.map((p) => ({
+        project: p,
+        wechatHtml: generateWeChatInlineHtml(p),
+      }));
 
-      const res = await fetch('/api/github/sync-project', {
+      const res = await fetch('/api/git/push-projects', {
         method: 'POST',
-        headers: authHeaders(),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          repoFullName: selectedGitHubRepo,
+          remoteUrl: remoteUrl.trim(),
+          branch: branch.trim() || 'main',
           items,
           commitMessage:
             commitMessage.trim() ||
@@ -169,47 +120,56 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
         }),
       });
       const data = await res.json();
+      if (data.log) setCmdLog(data.log);
       if (data.success) {
+        setSelectedGitHubRepo(remoteUrl.trim());
+        await refreshGitStatus();
+        setCommitMessage('');
         setFeedback({
           ok: true,
-          msg: `在线更新成功！已将 ${data.syncedCount} 个故事工程（正文 Markdown、微信排版 HTML 与快照 JSON）推送至 ${selectedGitHubRepo}。`,
+          msg: `Git 推送成功！已通过本地 git 命令将 ${data.syncedCount} 篇工程（正文.md、公众号排版.html、project.json 与配图）推送至远端仓库。`,
         });
-        setCommitMessage('');
       } else {
-        setFeedback({ ok: false, msg: data.error || '推送更新失败' });
+        setFeedback({ ok: false, msg: data.error || 'git push 失败' });
       }
     } catch (err: any) {
-      setFeedback({ ok: false, msg: err?.message || '同步请求失败' });
+      setFeedback({ ok: false, msg: err?.message || '推送请求失败' });
     } finally {
       setIsBusy(false);
     }
   };
 
   const handlePullFromRepo = async () => {
-    if (!selectedGitHubRepo) {
-      setFeedback({ ok: false, msg: '请先选择要拉取的仓库。' });
+    if (!remoteUrl.trim()) {
+      setFeedback({ ok: false, msg: '请先填写远程 Git 仓库地址。' });
       return;
     }
     setIsBusy(true);
     setFeedback(null);
+    setCmdLog('');
     try {
-      const res = await fetch('/api/github/pull-projects', {
+      const res = await fetch('/api/git/pull-projects', {
         method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ repoFullName: selectedGitHubRepo }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          remoteUrl: remoteUrl.trim(),
+          branch: branch.trim() || 'main',
+        }),
       });
       const data = await res.json();
+      if (data.log) setCmdLog(data.log);
       if (data.success) {
+        await refreshGitStatus();
         const count = mergePulledProjects(data.projects || []);
         setFeedback({
           ok: true,
           msg:
             count > 0
-              ? `已从 ${selectedGitHubRepo} 拉取并智能合并 ${count} 个在线故事工程。`
-              : `仓库 ${selectedGitHubRepo} 中暂未找到 stories/ 备份目录，可先执行一次推送。`,
+              ? `已通过 git pull 拉取并智能合并 ${count} 个故事工程到本地工作台。`
+              : '已拉取远端仓库最新提交，暂未发现 stories/ 备份目录，可先执行一次推送。',
         });
       } else {
-        setFeedback({ ok: false, msg: data.error || '拉取恢复失败' });
+        setFeedback({ ok: false, msg: data.error || 'git pull 失败' });
       }
     } catch (err: any) {
       setFeedback({ ok: false, msg: err?.message || '拉取请求失败' });
@@ -218,15 +178,6 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
     }
   };
 
-  const copyCallback = () => {
-    if (!githubCallbackUrl) return;
-    navigator.clipboard.writeText(githubCallbackUrl);
-    setCopiedCallback(true);
-    setTimeout(() => setCopiedCallback(false), 1800);
-  };
-
-  const selectedRepoObj = repos.find((r) => r.fullName === selectedGitHubRepo);
-
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
@@ -234,10 +185,10 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
           <div>
             <h3 className="text-lg font-bold text-stone-900 dark:text-stone-100 font-editorial-serif flex items-center gap-2">
               <GitBranch className="w-4 h-4 text-amber-600" />
-              <span>GitHub 私有仓库与在线更新</span>
+              <span>Git 仓库命令行同步（免 OAuth）</span>
             </h3>
             <p className="text-xs text-stone-500 mt-1">
-              直接通过 GitHub API 创建私有备份仓库，在线推送 Markdown 正文、微信 HTML 排版及项目快照。
+              直接调用本机 `git` 命令（复用本机 SSH Key / Git 凭据），支持推送到任意 GitHub / Gitee / GitLab 私有仓库。
             </p>
           </div>
           <button
@@ -249,197 +200,147 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
           </button>
         </div>
 
-        {/* Connection Section */}
-        {!isConnected ? (
-          <div className="space-y-3">
-            <div className="p-4 rounded-xl bg-stone-50 dark:bg-stone-800/40 border border-stone-200 dark:border-stone-800 space-y-2.5 text-xs text-stone-600 dark:text-stone-300">
-              <div className="font-semibold text-stone-900 dark:text-stone-100">连接你的 GitHub 账号</div>
-              <p className="leading-relaxed">
-                授权后即可在工作台内一键创建私有（Private）仓库并随时在线更新故事草稿。凭据仅保存在服务端会话或 AI Studio Secrets 中。
-              </p>
-
-              {githubCallbackUrl && (
-                <div className="p-2.5 rounded-lg bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 space-y-1">
-                  <div className="text-2xs text-stone-400">GitHub OAuth App 回调地址（Authorization callback URL）：</div>
-                  <div className="flex items-center justify-between gap-2">
-                    <code className="text-2xs font-mono text-stone-700 dark:text-stone-300 break-all">
-                      {githubCallbackUrl}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={copyCallback}
-                      className="p-1 text-stone-400 hover:text-amber-600 shrink-0"
-                      title="复制回调地址"
-                    >
-                      {copiedCallback ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {!githubOAuthConfigured && !githubHasServerToken && (
-                <p className="text-2xs text-amber-700 dark:text-amber-400">
-                  提示：请先在 AI Studio 右侧「Settings &gt; Secrets」配置 `GITHUB_CLIENT_ID` 与 `GITHUB_CLIENT_SECRET`（或单人模式直接配置 `GITHUB_TOKEN`）。
-                </p>
-              )}
+        {/* Git Environment Status */}
+        <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FolderGit2
+              className={`w-5 h-5 shrink-0 ${
+                gitStatus?.gitAvailable ? 'text-emerald-600' : 'text-rose-500'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
+                {gitStatus?.gitAvailable
+                  ? `${gitStatus.gitVersion} · ${gitStatus.initialized ? `已初始化 (${gitStatus.branch})` : '待绑定远端'}`
+                  : '未检测到本机 git 命令，请先安装 Git'}
+              </div>
+              <div className="text-2xs text-stone-500 font-mono truncate">
+                {gitStatus?.lastCommit
+                  ? `最近提交：${gitStatus.lastCommit}`
+                  : `本地同步目录：${gitStatus?.repoPath || '.local-data/git-sync-repo'}`}
+              </div>
             </div>
-
-            <button
-              type="button"
-              onClick={handleConnectOAuth}
-              disabled={isBusy}
-              className="w-full py-2.5 px-4 bg-stone-900 dark:bg-stone-100 hover:bg-stone-800 dark:hover:bg-stone-200 text-white dark:text-stone-900 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-            >
-              <GitBranch className="w-4 h-4" />
-              <span>{isBusy ? '正在授权...' : '使用 GitHub OAuth 登录连接'}</span>
-            </button>
           </div>
-        ) : (
-          <div className="space-y-4">
-            {/* Connected User Header */}
-            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {githubUser?.avatarUrl && (
-                  <img
-                    src={githubUser.avatarUrl}
-                    alt={githubUser.login}
-                    className="w-8 h-8 rounded-full border border-stone-200 dark:border-stone-700 shrink-0"
-                  />
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
-                    {githubUser?.name || githubUser?.login || 'GitHub 已连接'}
-                  </div>
-                  <div className="text-2xs text-stone-500">
-                    {githubUser?.login ? `@${githubUser.login} · ` : ''}
-                    {githubAuthMode === 'oauth' ? 'OAuth 授权会话' : 'Secrets 令牌模式'}
-                  </div>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={loadRepos}
-                  disabled={isLoadingRepos}
-                  className="p-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-500 hover:text-stone-900"
-                  title="刷新仓库列表"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRepos ? 'animate-spin' : ''}`} />
-                </button>
-                {githubAuthMode === 'oauth' && (
-                  <button
-                    type="button"
-                    onClick={disconnectGitHub}
-                    className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-2xs text-stone-600 dark:text-stone-400 hover:text-rose-600 flex items-center gap-1"
-                  >
-                    <LogOut className="w-3 h-3" />
-                    <span>断开</span>
-                  </button>
-                )}
-              </div>
-            </div>
+          <button
+            type="button"
+            onClick={refreshGitStatus}
+            className="p-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-500 hover:text-stone-900 shrink-0"
+            title="刷新 Git 状态"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-            {/* Create New Private Repository */}
-            <form onSubmit={handleCreatePrivateRepo} className="space-y-2">
-              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-amber-600" />
-                <span>创建新的 GitHub 私有仓库</span>
+        {/* Remote Repository Configuration */}
+        <form onSubmit={handleConfigureRepo} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div className="sm:col-span-3">
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                Git 远程仓库地址（SSH 或 HTTPS）
               </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newRepoName}
-                  onChange={(e) => setNewRepoName(e.target.value)}
-                  placeholder="wechat-stories-private"
-                  className="flex-1 px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-                />
-                <button
-                  type="submit"
-                  disabled={isBusy || !newRepoName.trim()}
-                  className="px-3.5 py-2 bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold rounded-lg hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>创建私有库</span>
-                </button>
-              </div>
-            </form>
-
-            {/* Select Target Private Repo */}
-            <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-stone-800">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300">
-                  选择同步目标仓库
-                </label>
-                {selectedRepoObj?.htmlUrl && (
-                  <a
-                    href={selectedRepoObj.htmlUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-2xs text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1"
-                  >
-                    <span>在 GitHub 查看</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-              <select
-                value={selectedGitHubRepo}
-                onChange={(e) => setSelectedGitHubRepo(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-              >
-                <option value="">-- 请选择仓库 --</option>
-                {repos.map((r) => (
-                  <option key={r.id} value={r.fullName}>
-                    {r.private ? '[私有] ' : '[公开] '}
-                    {r.fullName}
-                  </option>
-                ))}
-              </select>
-
               <input
                 type="text"
-                value={commitMessage}
-                onChange={(e) => setCommitMessage(e.target.value)}
-                placeholder="提交说明（可选，例如：完成第2稿去AI味润色与排版）"
-                className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                value={remoteUrl}
+                onChange={(e) => setRemoteUrl(e.target.value)}
+                placeholder="git@github.com:yourname/wechat-stories.git"
+                className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
               />
             </div>
 
-            {/* Online Update Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => handlePushProjects([currentProject])}
-                disabled={isBusy || !selectedGitHubRepo}
-                className="py-2.5 px-3 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                <span>推送当前故事</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handlePushProjects(projects)}
-                disabled={isBusy || !selectedGitHubRepo}
-                className="py-2.5 px-3 bg-stone-900 dark:bg-stone-100 hover:opacity-90 text-white dark:text-stone-900 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                <span>全量更新 ({projects.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePullFromRepo}
-                disabled={isBusy || !selectedGitHubRepo}
-                className="py-2.5 px-3 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-stone-700 dark:text-stone-200 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-              >
-                <DownloadCloud className="w-3.5 h-3.5 text-amber-600" />
-                <span>从仓库拉取恢复</span>
-              </button>
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                目标分支
+              </label>
+              <input
+                type="text"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                placeholder="main"
+                className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
             </div>
           </div>
-        )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="text-2xs font-medium text-stone-500 block mb-1">
+                Git 提交用户名（可选，默认沿用全局配置）
+              </label>
+              <input
+                type="text"
+                value={userName}
+                onChange={(e) => setUserName(e.target.value)}
+                placeholder="例如：老陈"
+                className="w-full px-3 py-1.5 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-2xs font-medium text-stone-500 block mb-1">
+                Git 提交邮箱（可选）
+              </label>
+              <input
+                type="text"
+                value={userEmail}
+                onChange={(e) => setUserEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full px-3 py-1.5 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isBusy || !gitStatus?.gitAvailable || !remoteUrl.trim()}
+            className="w-full py-2 px-3 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5 text-amber-600" />
+            <span>{isBusy ? '正在检查远端...' : '保存仓库地址并测试连通性'}</span>
+          </button>
+        </form>
+
+        {/* Commit & Sync Actions */}
+        <div className="space-y-2.5 pt-2 border-t border-stone-100 dark:border-stone-800">
+          <input
+            type="text"
+            value={commitMessage}
+            onChange={(e) => setCommitMessage(e.target.value)}
+            placeholder="Commit 说明（可选，例如：feat: 完成第2稿润色与微信排版）"
+            className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={() => handlePushProjects([currentProject])}
+              disabled={isBusy || !gitStatus?.gitAvailable || !remoteUrl.trim()}
+              className="py-2.5 px-3 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>推送当前故事</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handlePushProjects(projects)}
+              disabled={isBusy || !gitStatus?.gitAvailable || !remoteUrl.trim()}
+              className="py-2.5 px-3 bg-stone-900 dark:bg-stone-100 hover:opacity-90 text-white dark:text-stone-900 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>全量推送 ({projects.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePullFromRepo}
+              disabled={isBusy || !gitStatus?.gitAvailable || !remoteUrl.trim()}
+              className="py-2.5 px-3 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-stone-700 dark:text-stone-200 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <DownloadCloud className="w-3.5 h-3.5 text-amber-600" />
+              <span>git pull 拉取恢复</span>
+            </button>
+          </div>
+        </div>
 
         {feedback && (
           <div
@@ -455,6 +356,18 @@ export const GitHubSyncModal: React.FC<{ isOpen: boolean; onClose: () => void }>
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             )}
             <span className="leading-relaxed">{feedback.msg}</span>
+          </div>
+        )}
+
+        {cmdLog && (
+          <div className="space-y-1">
+            <div className="text-2xs font-semibold text-stone-500 flex items-center gap-1">
+              <Terminal className="w-3 h-3" />
+              <span>Git 命令执行日志</span>
+            </div>
+            <pre className="p-3 rounded-xl bg-stone-950 text-stone-200 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-40 whitespace-pre-wrap break-all">
+              {cmdLog}
+            </pre>
           </div>
         )}
       </div>

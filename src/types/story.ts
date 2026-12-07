@@ -1,9 +1,18 @@
 export type StoryStyleMode =
+  | 'life_essay'
+  | 'practical_guide'
   | 'urban_realism'
   | 'xianxia'
   | 'micro_fantasy'
   | 'finance'
   | 'ai_tutorial';
+
+export interface WritingPersona {
+  identity: string;
+  audience: string;
+  tone: string;
+  enabled: boolean;
+}
 
 export interface StyleModeMeta {
   id: StoryStyleMode;
@@ -21,10 +30,12 @@ export interface StyleModeMeta {
 }
 
 export interface UniversalApiConfig {
-  provider: 'gemini' | 'universal';
+  provider: 'universal' | 'gemini';
+  apiKey: string;
   baseUrl: string;
   textModel: string;
   imageEndpoint: string;
+  imageApiKey: string;
   imageModel: string;
   searchEndpoint: string;
   enableGoogleSearch: boolean;
@@ -82,6 +93,7 @@ export interface IllustrationItem {
   aspectRatio: string;
   generatedImageUrl?: string;
   isGenerating?: boolean;
+  insertAfterBlock?: number;
 }
 
 export type WeChatTheme = 'warm-paper' | 'magazine-mono' | 'literary-clean';
@@ -106,6 +118,8 @@ export interface PublishAudit {
   digest: string;
   interactiveQuestion: string;
   complianceTips: string[];
+  seoKeywords?: string[];
+  topicTags?: string[];
 }
 
 export interface StoryProject {
@@ -159,20 +173,16 @@ export interface LocalAccountSummary {
 
 export type LocalSaveStatus = 'browser-only' | 'saving' | 'saved' | 'error';
 
-export interface GitHubUserSummary {
-  login: string;
-  name: string;
-  avatarUrl: string;
-  htmlUrl: string;
-}
-
-export interface GitHubRepoItem {
-  id: number;
-  name: string;
-  fullName: string;
-  private: boolean;
-  htmlUrl: string;
-  defaultBranch: string;
-  updatedAt: string;
+export interface GitSyncStatus {
+  gitAvailable: boolean;
+  gitVersion: string;
+  initialized: boolean;
+  remoteUrl: string;
+  branch: string;
+  repoPath: string;
+  lastCommit: string;
+  dirtyCount: number;
+  userName: string;
+  userEmail: string;
 }
 

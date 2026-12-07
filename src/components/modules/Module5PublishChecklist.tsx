@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { STYLE_MODES } from '../../data/defaultData';
 import { generateWeChatInlineHtml } from '../../utils/wechatHtmlGenerator';
+import {
+  scanWeChatSensitiveWords,
+  checkWeChatHardLimits,
+} from '../../utils/sensitiveWordScanner';
 import JSZip from 'jszip';
 import {
   ShieldCheck,
+  ShieldAlert,
   FileArchive,
   Copy,
   Check,
@@ -17,21 +22,116 @@ import {
   Archive,
   BookOpen,
   GitBranch,
+  Send,
+  Hash,
+  Search,
+  X,
+  ExternalLink,
+  Download,
+  Sparkles,
 } from 'lucide-react';
+import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
 
 export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }> = ({
   onOpenGitHubSync,
 }) => {
-  const { currentProject, updateProject, exportProjectJson, apiConfig } = useStory();
+  const { currentProject, updateProject, exportProjectJson, apiConfig, isProMode } = useStory();
   const currentMode = currentProject.styleMode || 'urban_realism';
   const modeMeta = STYLE_MODES[currentMode];
   const draft = currentProject.storyDraft;
   const audit = currentProject.publishAudit;
+  const settings = currentProject.layoutSettings;
 
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [isZipping, setIsZipping] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [doneSteps, setDoneSteps] = useState<{ title?: boolean; cover?: boolean; body?: boolean; digest?: boolean }>({});
+
+  const markDone = (step: keyof typeof doneSteps) => {
+    setDoneSteps((prev) => ({ ...prev, [step]: true }));
+  };
+
+  const handleCopyRichBodyHere = async () => {
+    const html = generateWeChatInlineHtml(currentProject);
+    const plainText = `${draft.title}\n\n${draft.content}`;
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        const item = new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
+        });
+        await navigator.clipboard.write([item]);
+      } else {
+        await navigator.clipboard.writeText(html);
+      }
+      setCopiedKey('rich-body');
+      markDone('body');
+      setTimeout(() => setCopiedKey(null), 2500);
+    } catch {
+      await navigator.clipboard.writeText(html);
+      setCopiedKey('rich-body');
+      markDone('body');
+      setTimeout(() => setCopiedKey(null), 2500);
+    }
+  };
+
+  const handleDownloadQuickCover = async () => {
+    let coverUrl = (currentProject.illustrations || []).find(
+      (i) => i.type === 'cover' && i.generatedImageUrl
+    )?.generatedImageUrl;
+
+    if (!coverUrl) {
+      coverUrl = await generateAndSaveTextCover({
+        title: draft.title || currentProject.title,
+        subtitle: audit?.digest?.slice(0, 22),
+        tag: modeMeta.shortLabel,
+        author: settings.authorName,
+        templateId: 'warm_paper',
+      });
+    }
+    if (!coverUrl) return;
+    const a = document.createElement('a');
+    a.href = coverUrl;
+    a.download = `${draft.title || '公众号封面'}_900x383.jpg`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    markDone('cover');
+  };
+
+  // WeChat Draft Box Push Modal state
+  const [showWeChatModal, setShowWeChatModal] = useState(false);
+  const [weChatEnvConfigured, setWeChatEnvConfigured] = useState(false);
+  const [weChatAppId, setWeChatAppId] = useState('');
+  const [weChatAppSecret, setWeChatAppSecret] = useState('');
+  const [needOpenComment, setNeedOpenComment] = useState(true);
+  const [onlyFansCanComment, setOnlyFansCanComment] = useState(false);
+  const [isPushingWeChat, setIsPushingWeChat] = useState(false);
+  const [weChatFeedback, setWeChatFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    fetch('/api/wechat/status')
+      .then((r) => r.json())
+      .then((d) => setWeChatEnvConfigured(Boolean(d?.configured)))
+      .catch(() => {});
+  }, []);
+
+  const sensitiveHits = useMemo(
+    () => scanWeChatSensitiveWords(`${draft.title}\n${audit?.digest || ''}\n${draft.content}`),
+    [draft.title, draft.content, audit?.digest]
+  );
+
+  const limits = useMemo(
+    () =>
+      checkWeChatHardLimits({
+        title: draft.title || currentProject.title,
+        author: settings.authorName || '',
+        digest: audit?.digest || '',
+        content: draft.content || '',
+      }),
+    [draft.title, currentProject.title, settings.authorName, audit?.digest, draft.content]
+  );
 
   const handleRunAudit = async () => {
     if (!draft.content) {
@@ -98,14 +198,22 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
       const folderName = `${draft.title || '发布包'}_${new Date().toISOString().slice(0, 10)}`;
       const folder = zip.folder(folderName) || zip;
 
-      const mdContent = `# ${draft.title}\n\n**体裁模式**：${modeMeta.name}\n**作者**：${currentProject.layoutSettings.authorName || '老陈'}\n**字数**：${draft.wordCount} 字\n\n---\n\n${draft.content}\n\n---\n\n> 读者互动：${audit?.interactiveQuestion || '欢迎在评论区分享你的想法'}`;
+      const mdContent = `# ${draft.title}\n\n**体裁模式**：${modeMeta.name}\n**作者**：${
+        settings.authorName || '老陈'
+      }\n**字数**：${draft.wordCount} 字\n\n---\n\n${draft.content}\n\n---\n\n> 读者互动：${
+        audit?.interactiveQuestion || '欢迎在评论区分享你的想法'
+      }`;
       folder.file('正文.md', mdContent);
       folder.file('公众号排版.html', generateWeChatInlineHtml(currentProject));
 
       const promptsTxt = (currentProject.illustrations || [])
         .map(
           (ill, i) =>
-            `【${ill.type === 'cover' ? '封面' : `插图${i}`}】${ill.placement}\n画面焦点：${ill.sceneDescription}\n比例：${ill.aspectRatio}\n中文提示词：${ill.promptZh}\n英文生图Prompt：${ill.promptEn}\n----------------------------------`
+            `【${ill.type === 'cover' ? '封面' : `插图${i}`}】${ill.placement}\n画面焦点：${
+              ill.sceneDescription
+            }\n比例：${ill.aspectRatio}\n中文提示词：${ill.promptZh}\n英文生图Prompt：${
+              ill.promptEn
+            }\n----------------------------------`
         )
         .join('\n\n');
       folder.file('配图提示词与清单.txt', promptsTxt);
@@ -119,6 +227,12 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
 【公众号转发摘要 (120字内)】
 ${audit?.digest || '（请在工作台生成摘要）'}
 
+【微信搜一搜 SEO 核心词】
+${(audit?.seoKeywords || []).join('、') || '（暂无）'}
+
+【推荐话题标签】
+${(audit?.topicTags || []).map((t) => `#${t}`).join(' ') || '（暂无）'}
+
 【文末读者互动话术】
 ${audit?.interactiveQuestion || '（暂无）'}
 
@@ -128,14 +242,32 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
       folder.file('发布物料与合规备忘.txt', metaTxt);
       folder.file('project.json', JSON.stringify(currentProject, null, 2));
 
+      // Pack ALL images: DataURL, /local-images/*, /src/assets/*, and remote URLs
       const imgFolder = folder.folder('配图素材');
       if (imgFolder && currentProject.illustrations) {
         for (const ill of currentProject.illustrations) {
-          if (ill.generatedImageUrl && ill.generatedImageUrl.startsWith('data:image/')) {
-            const matches = ill.generatedImageUrl.match(/^data:image\/([a-zA-Z]+);base64,(.+)$/);
+          const url = ill.generatedImageUrl;
+          if (!url) continue;
+          if (url.startsWith('data:image/')) {
+            const matches = url.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
             if (matches && matches[2]) {
               const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
               imgFolder.file(`${ill.id}.${ext}`, matches[2], { base64: true });
+            }
+          } else {
+            try {
+              const res = await fetch(url);
+              if (res.ok) {
+                const blob = await res.blob();
+                const ext = blob.type.includes('png')
+                  ? 'png'
+                  : blob.type.includes('webp')
+                  ? 'webp'
+                  : 'jpg';
+                imgFolder.file(`${ill.id}.${ext}`, blob);
+              }
+            } catch (e) {
+              console.warn(`Skipped packing image ${ill.id}:`, e);
             }
           }
         }
@@ -157,16 +289,61 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
     }
   };
 
+  const handlePushWeChatDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const coverImg = (currentProject.illustrations || []).find(
+      (i) => i.type === 'cover' && i.generatedImageUrl
+    )?.generatedImageUrl;
+
+    if (!coverImg) {
+      setWeChatFeedback({
+        ok: false,
+        msg: '请先在模块 03 生成或上传封面图（微信草稿箱 API 要求必须包含封面图）。',
+      });
+      return;
+    }
+
+    setIsPushingWeChat(true);
+    setWeChatFeedback(null);
+    try {
+      const res = await fetch('/api/wechat/push-draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appId: weChatAppId.trim() || undefined,
+          appSecret: weChatAppSecret.trim() || undefined,
+          title: draft.title || currentProject.title,
+          author: settings.authorName || '',
+          digest: audit?.digest || '',
+          htmlContent: generateWeChatInlineHtml(currentProject),
+          coverImageUrl: coverImg,
+          needOpenComment: needOpenComment ? 1 : 0,
+          onlyFansCanComment: onlyFansCanComment ? 1 : 0,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setWeChatFeedback({ ok: true, msg: data.message || '推送微信公众号草稿箱成功！' });
+      } else {
+        setWeChatFeedback({ ok: false, msg: data.error || '推送失败' });
+      }
+    } catch (err: any) {
+      setWeChatFeedback({ ok: false, msg: err?.message || '网络请求异常' });
+    } finally {
+      setIsPushingWeChat(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3 lg:h-full min-h-0">
       {/* Compact Top Bar */}
       <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
-            发布清单、合规自检与归档同步
+            发布体检、搜一搜 SEO、合规扫描与草稿箱直推
           </h2>
           <p className="text-2xs text-stone-500 truncate">
-            {modeMeta.name} · 备选标题、120字转发摘要、文末互动与 GitHub 私有库归档
+            {modeMeta.name} · 微信硬红线检查、敏感词扫描、一键推公众号草稿箱与 ZIP 打包
           </p>
         </div>
 
@@ -180,23 +357,36 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             <span>{isAuditing ? '体检中...' : '生成/刷新发布体检'}</span>
           </button>
 
-          {onOpenGitHubSync && (
+          {isProMode && (
+            <button
+              onClick={() => {
+                setWeChatFeedback(null);
+                setShowWeChatModal(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>认证号直推草稿箱</span>
+            </button>
+          )}
+
+          {isProMode && onOpenGitHubSync && (
             <button
               onClick={onOpenGitHubSync}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-stone-800 dark:text-stone-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3 py-1.5 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-stone-800 dark:text-stone-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <GitBranch className="w-3.5 h-3.5 text-amber-600" />
-              <span>推送 GitHub 私有库</span>
+              <span>Git 归档</span>
             </button>
           )}
 
           <button
             onClick={handleDownloadFullZip}
             disabled={isZipping}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap"
           >
             <FileArchive className={`w-3.5 h-3.5 ${isZipping ? 'animate-spin' : ''}`} />
-            <span>{isZipping ? '打包中...' : '打包下载 ZIP'}</span>
+            <span>{isZipping ? '打包中...' : '打包 ZIP'}</span>
           </button>
         </div>
       </div>
@@ -210,6 +400,183 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
 
       {/* Scrollable Inner Workspace */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+        {/* Beginner 4-Step Guided WeChat Publish Checklist */}
+        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 rounded-xl p-4 shadow-2xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                <span>新手去微信公众平台发布 · 4 步照做清单</span>
+              </h3>
+              <p className="text-2xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                个人订阅号无需 API 权限，依次点下面 4 个按钮粘贴到微信后台即可完成群发（已完成 {Object.values(doneSteps).filter(Boolean).length}/4 步）
+              </p>
+            </div>
+            <a
+              href="https://mp.weixin.qq.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-white dark:bg-stone-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-2xs font-semibold inline-flex items-center gap-1 hover:bg-amber-50 shrink-0"
+            >
+              <span>打开微信公众平台</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                handleCopy(draft.title || currentProject.title, 'step-title');
+                markDone('title');
+              }}
+              className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                doneSteps.title
+                  ? 'border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
+                  : 'border-amber-200 dark:border-amber-900/60 bg-white dark:bg-stone-900 hover:border-amber-500'
+              }`}
+            >
+              <div className="flex items-center justify-between text-2xs font-bold">
+                <span className="text-amber-700 dark:text-amber-400">第 1 步 · 粘贴标题</span>
+                {doneSteps.title ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-stone-400" />
+                )}
+              </div>
+              <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {copiedKey === 'step-title' ? '已复制标题！' : draft.title || currentProject.title}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadQuickCover}
+              className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                doneSteps.cover
+                  ? 'border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
+                  : 'border-amber-200 dark:border-amber-900/60 bg-white dark:bg-stone-900 hover:border-amber-500'
+              }`}
+            >
+              <div className="flex items-center justify-between text-2xs font-bold">
+                <span className="text-amber-700 dark:text-amber-400">第 2 步 · 上传封面</span>
+                {doneSteps.cover ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-stone-400" />
+                )}
+              </div>
+              <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                下载 900×383 封面图
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyRichBodyHere}
+              className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                doneSteps.body
+                  ? 'border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
+                  : 'border-amber-200 dark:border-amber-900/60 bg-white dark:bg-stone-900 hover:border-amber-500'
+              }`}
+            >
+              <div className="flex items-center justify-between text-2xs font-bold">
+                <span className="text-amber-700 dark:text-amber-400">第 3 步 · 粘贴正文</span>
+                {doneSteps.body ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-stone-400" />
+                )}
+              </div>
+              <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {copiedKey === 'rich-body' ? '已复制富文本！去后台 Ctrl+V' : '一键复制排好版的正文'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleCopy(audit?.digest || draft.content.slice(0, 100), 'step-digest');
+                markDone('digest');
+              }}
+              className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                doneSteps.digest
+                  ? 'border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30'
+                  : 'border-amber-200 dark:border-amber-900/60 bg-white dark:bg-stone-900 hover:border-amber-500'
+              }`}
+            >
+              <div className="flex items-center justify-between text-2xs font-bold">
+                <span className="text-amber-700 dark:text-amber-400">第 4 步 · 粘贴摘要</span>
+                {doneSteps.digest ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-stone-400" />
+                )}
+              </div>
+              <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {copiedKey === 'step-digest' ? '已复制摘要！' : '复制 120 字转发摘要'}
+              </div>
+            </button>
+          </div>
+        </div>
+
+        {/* Local Instant WeChat Hard Limits & Sensitive Word Scanner */}
+        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-100 dark:border-stone-800">
+            <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+              {sensitiveHits.length === 0 && limits.titleOk && limits.digestOk && limits.contentOk ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+              )}
+              <span>微信后台硬规范与违禁词实时扫描（零延迟本地校验）</span>
+            </h3>
+            <div className="flex items-center gap-2 text-2xs font-mono">
+              <span className={limits.titleOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>
+                标题 {limits.titleLength}/32
+              </span>
+              <span>·</span>
+              <span className={limits.authorOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>
+                作者 {limits.authorLength}/16
+              </span>
+              <span>·</span>
+              <span className={limits.digestOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>
+                摘要 {limits.digestLength}/120
+              </span>
+              <span>·</span>
+              <span className={limits.contentOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>
+                正文 {limits.contentLength}/20000
+              </span>
+            </div>
+          </div>
+
+          {sensitiveHits.length === 0 ? (
+            <p className="text-2xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>未检出常见广告法极限词、金融保本承诺词、医疗夸大词或诱导转发话术。</span>
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {sensitiveHits.map((hit, i) => (
+                <div
+                  key={i}
+                  className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/50 text-2xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-rose-800 dark:text-rose-300">
+                      命中「{hit.word}」× {hit.count}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/50 text-rose-700 dark:text-rose-200">
+                      {hit.category}
+                    </span>
+                  </div>
+                  <p className="text-rose-700/80 dark:text-rose-300/80">{hit.suggestion}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {/* Card 1: 3 Titles */}
           <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
@@ -232,7 +599,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
               >
                 <div className="min-w-0">
                   <span className="text-2xs font-semibold text-amber-700 dark:text-amber-400 block">
-                    {item.label}
+                    {item.label} ({item.val.length}字)
                   </span>
                   <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
                     {item.val}
@@ -266,7 +633,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
               <div className="flex items-center justify-between pb-1.5">
                 <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
                   <Share2 className="w-3.5 h-3.5 text-amber-600" />
-                  <span>转发分享摘要（{(audit?.digest || '').length}字）</span>
+                  <span>转发分享摘要（{(audit?.digest || '').length}/120字）</span>
                 </h3>
                 <button
                   onClick={() => handleCopy(audit?.digest || '', 'digest')}
@@ -302,6 +669,66 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
           </div>
         </div>
 
+        {/* WeChat Search SEO Keywords & Topic Tags */}
+        {((audit?.seoKeywords && audit.seoKeywords.length > 0) ||
+          (audit?.topicTags && audit.topicTags.length > 0)) && (
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5 text-amber-600" />
+                  <span>微信「搜一搜」推荐核心搜索词</span>
+                </span>
+                <button
+                  onClick={() => handleCopy((audit?.seoKeywords || []).join(' '), 'seo')}
+                  className="text-2xs text-amber-600 hover:underline flex items-center gap-1"
+                >
+                  {copiedKey === 'seo' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>复制</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(audit?.seoKeywords || []).map((kw, i) => (
+                  <span
+                    key={i}
+                    className="px-2.5 py-1 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 text-2xs font-medium"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <Hash className="w-3.5 h-3.5 text-amber-600" />
+                  <span>公众号底部话题标签</span>
+                </span>
+                <button
+                  onClick={() =>
+                    handleCopy((audit?.topicTags || []).map((t) => `#${t}`).join(' '), 'tags')
+                  }
+                  className="text-2xs text-amber-600 hover:underline flex items-center gap-1"
+                >
+                  {copiedKey === 'tags' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>一键复制标签</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(audit?.topicTags || []).map((tag, i) => (
+                  <span
+                    key={i}
+                    className="px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-900 text-2xs font-semibold"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Compliance + Quick Local Exports */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           <div className="lg:col-span-7 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
@@ -312,11 +739,13 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
               </h3>
             </div>
             <div className="space-y-2 text-xs">
-              {(audit?.complianceTips || [
-                '核对文中人名、机构名、具体商业主体是否已做虚构化或脱敏处理。',
-                '若涉及理财收益或实操AI工具，请确认文中已附带风险边界与实测时效声明。',
-                '文末排版模块已内置对应风格的免责声明。',
-              ]).map((tip, idx) => (
+              {(
+                audit?.complianceTips || [
+                  '核对文中人名、机构名、具体商业主体是否已做虚构化或脱敏处理。',
+                  '若涉及理财收益或实操AI工具，请确认文中已附带风险边界与实测时效声明。',
+                  '文末排版模块已内置对应风格的免责声明。',
+                ]
+              ).map((tip, idx) => (
                 <div
                   key={idx}
                   className="flex items-start gap-2 p-2.5 bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/30 rounded-lg text-emerald-900 dark:text-emerald-200"
@@ -348,7 +777,9 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             >
               <FileText className="w-4 h-4 text-amber-600 shrink-0" />
               <div>
-                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">导出正文 Markdown (.md)</span>
+                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">
+                  导出正文 Markdown (.md)
+                </span>
                 <span className="text-2xs text-stone-400">纯净文本格式</span>
               </div>
             </button>
@@ -368,7 +799,9 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             >
               <Share2 className="w-4 h-4 text-teal-600 shrink-0" />
               <div>
-                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">导出公众号内联 (.html)</span>
+                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">
+                  导出公众号内联 (.html)
+                </span>
                 <span className="text-2xs text-stone-400">全样式单页文件</span>
               </div>
             </button>
@@ -379,13 +812,136 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             >
               <Archive className="w-4 h-4 text-indigo-600 shrink-0" />
               <div>
-                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">导出工程全量快照 (.json)</span>
+                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 block">
+                  导出工程全量快照 (.json)
+                </span>
                 <span className="text-2xs text-stone-400">可导入或同步还原</span>
               </div>
             </button>
           </div>
         </div>
       </div>
+
+      {/* WeChat Official Account Draft Box Push Modal */}
+      {showWeChatModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
+              <div>
+                <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 font-editorial-serif flex items-center gap-2">
+                  <Send className="w-4 h-4 text-emerald-600" />
+                  <span>一键推送至微信公众号草稿箱</span>
+                </h3>
+                <p className="text-2xs text-stone-500 mt-1">
+                  自动上传封面永久素材与正文内插图（解决 Base64 粘贴丢失问题），直接写入微信后台「草稿箱」。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWeChatModal(false)}
+                className="p-1 text-stone-400 hover:text-stone-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handlePushWeChatDraft} className="space-y-3">
+              {weChatEnvConfigured ? (
+                <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-2xs text-emerald-800 dark:text-emerald-300">
+                  已检测到服务端 .env 中的 WECHAT_APP_ID / WECHAT_APP_SECRET，可直接点击推送（下方输入框可留空，或临时覆盖）。
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-2xs text-amber-800 dark:text-amber-300">
+                  需已认证公众号或测试号，并确保本机公网出口 IP 已加入微信公众平台「基本配置 → IP 白名单」。
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                    AppID {weChatEnvConfigured ? '（可选覆盖）' : '（必填）'}
+                  </label>
+                  <input
+                    type="text"
+                    value={weChatAppId}
+                    onChange={(e) => setWeChatAppId(e.target.value)}
+                    placeholder="wx..."
+                    className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                    AppSecret {weChatEnvConfigured ? '（可选覆盖）' : '（必填）'}
+                  </label>
+                  <input
+                    type="password"
+                    value={weChatAppSecret}
+                    onChange={(e) => setWeChatAppSecret(e.target.value)}
+                    placeholder="输入开发者密码"
+                    className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-5 text-xs text-stone-700 dark:text-stone-300 pt-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={needOpenComment}
+                    onChange={(e) => setNeedOpenComment(e.target.checked)}
+                    className="accent-emerald-600 rounded"
+                  />
+                  <span>开启文末留言</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyFansCanComment}
+                    onChange={(e) => setOnlyFansCanComment(e.target.checked)}
+                    className="accent-emerald-600 rounded"
+                  />
+                  <span>仅粉丝可留言</span>
+                </label>
+              </div>
+
+              {weChatFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                    weChatFeedback.ok
+                      ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-rose-50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300'
+                  }`}
+                >
+                  {weChatFeedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-relaxed">{weChatFeedback.msg}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWeChatModal(false)}
+                  className="px-4 py-2 text-xs text-stone-600 dark:text-stone-400"
+                >
+                  关闭
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPushingWeChat}
+                  className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Send className={`w-3.5 h-3.5 ${isPushingWeChat ? 'animate-pulse' : ''}`} />
+                  <span>{isPushingWeChat ? '正在上传素材并写入草稿...' : '确认推送至草稿箱'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

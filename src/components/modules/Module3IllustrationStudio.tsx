@@ -13,7 +13,18 @@ import {
   Upload,
   Palette,
   AlertCircle,
+  Plus,
+  Trash2,
+  Crop,
+  Eye,
+  EyeOff,
+  Type,
+  ExternalLink,
 } from 'lucide-react';
+import {
+  TEXT_COVER_TEMPLATES,
+  generateAndSaveTextCover,
+} from '../../utils/textCoverGenerator';
 
 const STYLE_PRESETS = [
   {
@@ -54,6 +65,76 @@ const STYLE_PRESETS = [
   },
 ];
 
+function detectImageExtension(url: string): string {
+  const dataMatch = /^data:image\/([a-zA-Z0-9.+-]+);/.exec(url);
+  if (dataMatch) {
+    return dataMatch[1] === 'jpeg' ? 'jpg' : dataMatch[1];
+  }
+  const pathMatch = /\.([a-zA-Z0-9]+)(?:\?.*)?$/.exec(url);
+  if (pathMatch) {
+    const ext = pathMatch[1].toLowerCase();
+    if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
+      return ext === 'jpeg' ? 'jpg' : ext;
+    }
+  }
+  return 'png';
+}
+
+async function exportCroppedCover(url: string, targetW: number, targetH: number, filename: string) {
+  return new Promise<void>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Canvas unavailable'));
+        return;
+      }
+
+      const srcRatio = img.width / img.height;
+      const dstRatio = targetW / targetH;
+      let sx = 0;
+      let sy = 0;
+      let sw = img.width;
+      let sh = img.height;
+
+      if (srcRatio > dstRatio) {
+        sw = img.height * dstRatio;
+        sx = (img.width - sw) / 2;
+      } else {
+        sh = img.width / dstRatio;
+        sy = (img.height - sh) / 2;
+      }
+
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Failed to export cropped cover'));
+            return;
+          }
+          const dlUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = `${filename}_${targetW}x${targetH}.jpg`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(dlUrl);
+          resolve();
+        },
+        'image/jpeg',
+        0.92
+      );
+    };
+    img.onerror = () => reject(new Error('图片加载失败，无法裁切导出'));
+    img.src = url;
+  });
+}
+
 export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void }> = ({
   onOpenApiConfig,
 }) => {
@@ -65,12 +146,58 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
     modeMeta.defaultStylePreset || STYLE_PRESETS[0].name
   );
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number>(0);
+  const [showSafeZone, setShowSafeZone] = useState<boolean>(true);
   const [isPlanning, setIsPlanning] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeGeneratingId, setActiveGeneratingId] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  const [isMakingTextCover, setIsMakingTextCover] = useState(false);
+
+  const handleMakeFreeTextCover = async (templateId: string) => {
+    setIsMakingTextCover(true);
+    setGenerateError(null);
+    try {
+      const targetTitle = currentProject.storyDraft.title || currentProject.title;
+      const url = await generateAndSaveTextCover({
+        title: targetTitle,
+        subtitle: activeItem?.sceneDescription || currentProject.publishAudit?.digest?.slice(0, 22) || '',
+        tag: modeMeta.shortLabel,
+        author: currentProject.layoutSettings.authorName,
+        templateId,
+      });
+      if (!url) return;
+
+      if (activeItem && activeItem.type === 'cover') {
+        updateProject((prev) => ({
+          ...prev,
+          illustrations: prev.illustrations.map((ill) =>
+            ill.id === activeItem.id ? { ...ill, generatedImageUrl: url } : ill
+          ),
+        }));
+      } else {
+        const newCover: IllustrationItem = {
+          id: `cover-${Date.now()}`,
+          type: 'cover',
+          placement: '公众号顶部封面（2.35:1 极简文字封面）',
+          sceneDescription: targetTitle,
+          promptZh: targetTitle,
+          promptEn: 'Minimalist editorial cover',
+          stylePreset: selectedStyle,
+          aspectRatio: '16:9',
+          generatedImageUrl: url,
+        };
+        updateProject((prev) => ({
+          ...prev,
+          illustrations: [newCover, ...(prev.illustrations || []).filter((i) => i.type !== 'cover')],
+        }));
+        setSelectedSlotIdx(0);
+      }
+    } finally {
+      setIsMakingTextCover(false);
+    }
+  };
 
   const illustrations = currentProject.illustrations || [];
   const activeItem = illustrations[selectedSlotIdx] || illustrations[0];
@@ -155,28 +282,73 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  // Upload to server local disk (/local-images/...) to avoid bloating localStorage
   const handleUploadLocal = (e: React.ChangeEvent<HTMLInputElement>, itemId: string) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const dataUrl = event.target?.result as string;
-      if (dataUrl) {
-        updateProject((prev) => ({
-          ...prev,
-          illustrations: prev.illustrations.map((ill) =>
-            ill.id === itemId ? { ...ill, generatedImageUrl: dataUrl } : ill
-          ),
-        }));
+      if (!dataUrl) return;
+      let finalUrl = dataUrl;
+      try {
+        const res = await fetch('/api/local/upload-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl, prefix: itemId }),
+        });
+        const data = await res.json();
+        if (data?.success && data.imageUrl) {
+          finalUrl = data.imageUrl;
+        }
+      } catch {
+        // Fallback to DataURL if server offload fails
       }
+      updateProject((prev) => ({
+        ...prev,
+        illustrations: prev.illustrations.map((ill) =>
+          ill.id === itemId ? { ...ill, generatedImageUrl: finalUrl } : ill
+        ),
+      }));
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleAddSlot = () => {
+    const hasCover = illustrations.some((i) => i.type === 'cover');
+    const nextIdx = illustrations.length + 1;
+    const newItem: IllustrationItem = {
+      id: `illus-${Date.now()}`,
+      type: hasCover ? 'article' : 'cover',
+      placement: hasCover ? `自定义内文插图 ${nextIdx - 1}` : '公众号顶部封面（2.35:1 主体居中）',
+      sceneDescription: '在此填写中文画面说明',
+      promptZh: '画面描述提示词',
+      promptEn: 'Atmospheric editorial scene, natural lighting, detailed composition',
+      stylePreset: selectedStyle,
+      aspectRatio: hasCover ? '4:3' : '16:9',
+    };
+    updateProject((prev) => ({
+      ...prev,
+      illustrations: [...(prev.illustrations || []), newItem],
+    }));
+    setSelectedSlotIdx(illustrations.length);
+  };
+
+  const handleDeleteSlot = (itemId: string) => {
+    const nextList = illustrations.filter((i) => i.id !== itemId);
+    updateProject((prev) => ({
+      ...prev,
+      illustrations: nextList,
+    }));
+    setSelectedSlotIdx((prev) => Math.max(0, Math.min(prev, nextList.length - 1)));
   };
 
   const handleDownloadImage = (url: string, filename: string) => {
+    const ext = detectImageExtension(url);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${filename}.jpg`;
+    a.download = `${filename}.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -249,18 +421,28 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left Pane (4 cols): Slot List */}
           <div className="lg:col-span-4 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-3 shadow-2xs flex flex-col min-h-0 overflow-y-auto space-y-2.5">
-            <div className="px-1 text-2xs font-semibold text-stone-400 uppercase tracking-wider">
-              画幅列表（共 {illustrations.length} 张）
+            <div className="px-1 flex items-center justify-between">
+              <span className="text-2xs font-semibold text-stone-400 uppercase tracking-wider">
+                画幅列表（共 {illustrations.length} 张）
+              </span>
+              <button
+                type="button"
+                onClick={handleAddSlot}
+                className="text-2xs font-semibold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-0.5"
+              >
+                <Plus className="w-3 h-3" />
+                <span>新增画幅</span>
+              </button>
             </div>
 
             {illustrations.map((item, idx) => {
               const isCover = item.type === 'cover';
               const isSelected = idx === selectedSlotIdx;
               return (
-                <button
+                <div
                   key={item.id || idx}
                   onClick={() => setSelectedSlotIdx(idx)}
-                  className={`w-full p-3 rounded-xl border text-left transition-all flex gap-3 items-center ${
+                  className={`w-full p-3 rounded-xl border text-left transition-all flex gap-3 items-center cursor-pointer group ${
                     isSelected
                       ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/20 ring-1 ring-amber-600/20'
                       : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 bg-stone-50/40 dark:bg-stone-800/30'
@@ -289,7 +471,21 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                       {item.generatedImageUrl ? '图像已就绪' : '待生成或上传'}
                     </div>
                   </div>
-                </button>
+
+                  {illustrations.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteSlot(item.id);
+                      }}
+                      title="删除此画幅"
+                      className="opacity-0 group-hover:opacity-100 p-1 text-stone-400 hover:text-rose-600 transition-opacity"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -299,17 +495,29 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
               <div>
                 <div className="text-2xs font-semibold text-amber-700 dark:text-amber-400">
-                  {activeItem.type === 'cover' ? '微信首图封面 · 2.35:1 居中防裁切' : '内文氛围插图'} · {activeItem.aspectRatio || '16:9'}
+                  {activeItem.type === 'cover' ? '微信首图封面 · 2.35:1 (900×383)' : '内文氛围插图'} ·{' '}
+                  {activeItem.aspectRatio || '16:9'}
                 </div>
                 <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 font-editorial-serif mt-0.5">
                   {activeItem.placement}
                 </h3>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {activeItem.type === 'cover' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSafeZone((v) => !v)}
+                    className="px-2.5 py-1.5 text-2xs font-medium border border-stone-200 dark:border-stone-700 rounded-lg text-stone-600 dark:text-stone-300 hover:border-amber-500 flex items-center gap-1"
+                  >
+                    {showSafeZone ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showSafeZone ? '隐藏2.35:1安全线' : '显示2.35:1安全线'}</span>
+                  </button>
+                )}
+
                 <label className="cursor-pointer px-3 py-1.5 text-xs font-medium border border-stone-200 dark:border-stone-700 rounded-lg hover:border-stone-400 text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>本地上传替换</span>
+                  <span>本地上传</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -324,7 +532,7 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                   className="px-4 py-1.5 text-xs font-semibold bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 rounded-lg hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <RotateCw className={`w-3.5 h-3.5 ${activeGeneratingId === activeItem.id ? 'animate-spin' : ''}`} />
-                  <span>{activeGeneratingId === activeItem.id ? 'AI 生成中...' : 'AI 一键生成图像'}</span>
+                  <span>{activeGeneratingId === activeItem.id ? 'AI 生成中...' : 'AI 一键生成'}</span>
                 </button>
               </div>
             </div>
@@ -350,26 +558,145 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                       <p className="text-xs">点击右上角生成图像，或本地上传替换</p>
                     </div>
                   )}
-                  {activeItem.type === 'cover' && (
-                    <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/60 text-white text-2xs rounded">
-                      公众号主图安全区 (2.35:1)
+
+                  {/* Real 2.35:1 Safe Zone & Title Mask Overlay */}
+                  {activeItem.type === 'cover' && showSafeZone && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col justify-center">
+                      <div className="w-full aspect-[2.35/1] border-y-2 border-dashed border-amber-400/90 relative flex flex-col justify-end">
+                        <div className="px-2 py-0.5 bg-amber-500/80 text-white text-[10px] font-semibold self-start">
+                          2.35:1 头条展示区 (900×383)
+                        </div>
+                        <div className="h-1/3 bg-gradient-to-t from-black/65 to-transparent flex items-end px-2.5 pb-1.5">
+                          <span className="text-[11px] text-white/90 font-medium truncate">
+                            {currentProject.storyDraft.title || currentProject.title}（底部标题遮挡模拟）
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between text-2xs text-stone-500">
-                  <span className="truncate max-w-[220px]">{activeItem.sceneDescription}</span>
-                  {activeItem.generatedImageUrl && (
+                {/* Download & Crop Actions */}
+                {activeItem.generatedImageUrl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-2xs">
                     <button
                       onClick={() =>
                         handleDownloadImage(activeItem.generatedImageUrl!, `${currentProject.title}_${activeItem.id}`)
                       }
-                      className="text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 font-medium shrink-0"
+                      className="text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 font-medium"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>下载原图</span>
                     </button>
-                  )}
+
+                    {activeItem.type === 'cover' && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportCroppedCover(
+                              activeItem.generatedImageUrl!,
+                              900,
+                              383,
+                              `${currentProject.title}_头条封面`
+                            ).catch((e) => setGenerateError(e.message))
+                          }
+                          className="px-2 py-1 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100 flex items-center gap-1 font-semibold"
+                        >
+                          <Crop className="w-3 h-3" />
+                          <span>裁切 2.35:1 头条图</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportCroppedCover(
+                              activeItem.generatedImageUrl!,
+                              500,
+                              500,
+                              `${currentProject.title}_次条方图`
+                            ).catch((e) => setGenerateError(e.message))
+                          }
+                          className="px-2 py-1 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:border-amber-500 flex items-center gap-1 font-medium"
+                        >
+                          <Crop className="w-3 h-3" />
+                          <span>裁切 1:1 次条图</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  value={activeItem.sceneDescription}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateProject((prev) => ({
+                      ...prev,
+                      illustrations: prev.illustrations.map((ill) =>
+                        ill.id === activeItem.id ? { ...ill, sceneDescription: val } : ill
+                      ),
+                    }));
+                  }}
+                  placeholder="配图底部说明文字..."
+                  className="w-full px-2.5 py-1.5 text-2xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+
+                {/* Zero-cost Local Text Cover Maker (works with text-only API keys!) */}
+                {activeItem.type === 'cover' && (
+                  <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50 space-y-2">
+                    <div className="flex items-center justify-between text-2xs font-bold text-amber-900 dark:text-amber-200">
+                      <span className="flex items-center gap-1">
+                        <Type className="w-3.5 h-3.5 text-amber-600" />
+                        <span>没配生图 API？免费一键生成 900×383 文字封面</span>
+                      </span>
+                      {isMakingTextCover && <span className="text-amber-600">生成中...</span>}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TEXT_COVER_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          disabled={isMakingTextCover}
+                          onClick={() => handleMakeFreeTextCover(tpl.id)}
+                          className="px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-200 flex items-center gap-1.5"
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: tpl.bgStart }}
+                          />
+                          <span>{tpl.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Free Stock Photo Search Shortcuts */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-stone-500 pt-1">
+                  <span>免费无版权找图（下载后点上方“本地上传”）：</span>
+                  <div className="flex items-center gap-2.5">
+                    <a
+                      href={`https://unsplash.com/s/photos/${encodeURIComponent(
+                        (activeItem.promptEn || currentProject.storyDraft.title || 'minimal').split(',')[0].slice(0, 40)
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-0.5 font-medium"
+                    >
+                      Unsplash <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={`https://www.pexels.com/zh-cn/search/${encodeURIComponent(
+                        (activeItem.sceneDescription || currentProject.storyDraft.title || '生活').slice(0, 20)
+                      )}/`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-amber-700 dark:text-amber-400 hover:underline inline-flex items-center gap-0.5 font-medium"
+                    >
+                      Pexels 中文 <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
               </div>
 
@@ -383,9 +710,15 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                       className="text-2xs text-stone-500 hover:text-amber-600 flex items-center gap-1"
                     >
                       {copiedId === `${activeItem.id}-zh` ? (
-                        <span className="text-emerald-600 flex items-center gap-1"><Check className="w-3 h-3" />已复制</span>
+                        <span className="text-emerald-600 flex items-center gap-1">
+                          <Check className="w-3 h-3" />
+                          已复制
+                        </span>
                       ) : (
-                        <span className="flex items-center gap-1"><Copy className="w-3 h-3" />复制</span>
+                        <span className="flex items-center gap-1">
+                          <Copy className="w-3 h-3" />
+                          复制
+                        </span>
                       )}
                     </button>
                   </div>
@@ -413,9 +746,15 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                       className="text-2xs text-stone-500 hover:text-amber-600 flex items-center gap-1"
                     >
                       {copiedId === `${activeItem.id}-en` ? (
-                        <span className="text-emerald-600 flex items-center gap-1"><Check className="w-3 h-3" />已复制</span>
+                        <span className="text-emerald-600 flex items-center gap-1">
+                          <Check className="w-3 h-3" />
+                          已复制
+                        </span>
                       ) : (
-                        <span className="flex items-center gap-1"><Copy className="w-3 h-3" />复制</span>
+                        <span className="flex items-center gap-1">
+                          <Copy className="w-3 h-3" />
+                          复制
+                        </span>
                       )}
                     </button>
                   </div>
@@ -442,7 +781,15 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
         <div className="flex-1 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl flex flex-col items-center justify-center p-8 text-center space-y-3 text-stone-400">
           <ImageIcon className="w-10 h-10 stroke-1 text-amber-500" />
           <div className="text-sm font-semibold text-stone-700 dark:text-stone-300">暂无配图规划</div>
-          <p className="text-xs max-w-sm">点击上方「根据正文规划配图」，AI 将为文章策划 1 张 2.35:1 封面首图和 2 张氛围插图。</p>
+          <p className="text-xs max-w-sm">点击上方「根据正文规划配图」或手动添加画幅。</p>
+          <button
+            type="button"
+            onClick={handleAddSlot}
+            className="px-3.5 py-1.5 text-xs font-semibold bg-amber-600 text-white rounded-lg inline-flex items-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>手动添加首图画幅</span>
+          </button>
         </div>
       )}
     </div>

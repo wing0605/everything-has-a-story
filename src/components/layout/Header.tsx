@@ -5,9 +5,11 @@ import {
   FolderOpen,
   Moon,
   Sun,
-  Sliders,
+  KeyRound,
   GitBranch,
   User,
+  Zap,
+  HelpCircle,
 } from 'lucide-react';
 
 export const Header: React.FC<{
@@ -15,6 +17,8 @@ export const Header: React.FC<{
   onOpenApiConfig: () => void;
   onOpenGitHubSync: () => void;
   onOpenAccount: () => void;
+  onOpenQuickDraft: () => void;
+  onOpenOnboarding: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
 }> = ({
@@ -22,6 +26,8 @@ export const Header: React.FC<{
   onOpenApiConfig,
   onOpenGitHubSync,
   onOpenAccount,
+  onOpenQuickDraft,
+  onOpenOnboarding,
   isDark,
   onToggleTheme,
 }) => {
@@ -31,7 +37,10 @@ export const Header: React.FC<{
     createNewProject,
     localAccount,
     saveStatus,
-    githubAuthMode,
+    gitStatus,
+    apiConfig,
+    isProMode,
+    setIsProMode,
   } = useStory();
 
   const navSteps = [
@@ -75,44 +84,27 @@ export const Header: React.FC<{
 
         {/* Zone 3: Compact utility triggers + 1 primary action */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Beginner / Pro Mode Pill */}
           <button
-            onClick={onOpenAccount}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="本地创作者账号与硬盘持久化"
+            type="button"
+            onClick={() => setIsProMode(!isProMode)}
+            title={isProMode ? '当前为专业模式，点击切回极简新手模式' : '当前为新手模式，点击展开 Git/细纲等专业功能'}
+            className={`px-2 py-1.5 text-2xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              isProMode
+                ? 'border-stone-700 bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900'
+                : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+            }`}
           >
-            <User className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden sm:inline max-w-[84px] truncate">
-              {localAccount ? localAccount.displayName || localAccount.username : '本地账号'}
-            </span>
-            {localAccount && (
-              <span className="hidden xl:inline text-2xs text-stone-400">
-                {saveStatus === 'saving'
-                  ? '· 保存中'
-                  : saveStatus === 'saved'
-                  ? '· 本地已存'
-                  : saveStatus === 'error'
-                  ? '· 保存异常'
-                  : ''}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={onOpenGitHubSync}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="GitHub 私有仓库在线更新"
-          >
-            <GitBranch className={`w-3.5 h-3.5 ${githubAuthMode !== 'none' ? 'text-emerald-600' : 'text-amber-600'}`} />
-            <span className="hidden xl:inline">GitHub 同步</span>
+            {isProMode ? '专业版' : '新手版'}
           </button>
 
           <button
             onClick={onOpenApiConfig}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-stone-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-            title="通用 API 接口配置"
+            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            title="填写或切换 AI 接口密钥"
           >
-            <Sliders className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden md:inline">接口</span>
+            <KeyRound className={`w-3.5 h-3.5 ${apiConfig.apiKey ? 'text-emerald-600' : 'text-amber-600'}`} />
+            <span className="hidden md:inline">{apiConfig.apiKey ? 'AI 已就绪' : '填 AI 密钥'}</span>
           </button>
 
           <button
@@ -124,6 +116,41 @@ export const Header: React.FC<{
             <span className="hidden sm:inline">草稿箱</span>
           </button>
 
+          {isProMode && (
+            <>
+              <button
+                onClick={onOpenAccount}
+                className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="本地创作者账号与硬盘持久化"
+              >
+                <User className="w-3.5 h-3.5 text-amber-600" />
+                <span className="hidden xl:inline max-w-[84px] truncate">
+                  {localAccount ? localAccount.displayName || localAccount.username : '本地账号'}
+                </span>
+                {localAccount && saveStatus === 'saved' && (
+                  <span className="hidden 2xl:inline text-2xs text-stone-400">· 已存</span>
+                )}
+              </button>
+
+              <button
+                onClick={onOpenGitHubSync}
+                className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                title="本地 Git 仓库命令同步"
+              >
+                <GitBranch className={`w-3.5 h-3.5 ${gitStatus?.remoteUrl ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <span className="hidden xl:inline">Git 同步</span>
+              </button>
+            </>
+          )}
+
+          <button
+            onClick={onOpenOnboarding}
+            className="p-1.5 text-stone-500 hover:text-amber-700 dark:text-stone-400 dark:hover:text-amber-400 rounded-lg border border-stone-200 dark:border-stone-800 transition-colors shrink-0"
+            title="新手 3 步使用指南"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+
           <button
             onClick={onToggleTheme}
             className="p-1.5 text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 rounded-lg border border-stone-200 dark:border-stone-800 transition-colors shrink-0"
@@ -133,11 +160,20 @@ export const Header: React.FC<{
           </button>
 
           <button
-            onClick={() => createNewProject()}
+            onClick={onOpenQuickDraft}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded-lg shadow-xs transition-all whitespace-nowrap shrink-0"
           >
+            <Zap className="w-3.5 h-3.5" />
+            <span>一句话出稿</span>
+          </button>
+
+          <button
+            onClick={() => createNewProject()}
+            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 rounded-lg transition-all whitespace-nowrap shrink-0"
+            title="新建空白文章草稿"
+          >
             <PlusCircle className="w-3.5 h-3.5" />
-            <span>新建故事</span>
+            <span className="hidden xl:inline">新建</span>
           </button>
         </div>
       </div>

@@ -14,12 +14,13 @@ import {
   CheckCircle2,
   FileText,
   AlertCircle,
+  Flame,
 } from 'lucide-react';
 
 export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
   onOpenApiConfig,
 }) => {
-  const { currentProject, updateProject, setActiveStep, setStyleMode, apiConfig } = useStory();
+  const { currentProject, updateProject, setActiveStep, setStyleMode, apiConfig, persona } = useStory();
 
   const currentMode: StoryStyleMode = currentProject.styleMode || 'urban_realism';
   const modeMeta = STYLE_MODES[currentMode];
@@ -38,6 +39,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
   const [manualText, setManualText] = useState<string>(currentProject.trendSource.manualText || '');
 
   const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [isFetchingHot, setIsFetchingHot] = useState<boolean>(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const [isAdapting, setIsAdapting] = useState<boolean>(false);
@@ -65,6 +67,34 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
       setSelectedTrend(trends[0]);
     }
   }, [currentMode]);
+
+  const handleFetchFreeHotBoard = async (source: 'baidu' | 'toutiao') => {
+    setIsFetchingHot(true);
+    setSearchError(null);
+    try {
+      const res = await fetch(`/api/hot-trends?source=${source}`);
+      const data = await res.json();
+      if (data.success && Array.isArray(data.items) && data.items.length > 0) {
+        const mapped: TrendItem[] = data.items.map((it: any) => ({
+          id: it.id,
+          title: it.title,
+          category: 'hot',
+          summary: it.summary,
+          humanInterestAngle: `${it.source}${it.hotScore ? ` · ${it.hotScore}` : ''}，点击右上角即可按「${modeMeta.shortLabel}」改编`,
+          sourceSummary: it.source,
+          sources: it.url ? [{ title: it.source, url: it.url }] : [],
+        }));
+        setTrends(mapped);
+        setSelectedTrend(mapped[0]);
+      } else {
+        setSearchError(data.error || '暂时无法拉取今日热榜');
+      }
+    } catch {
+      setSearchError('拉取热榜失败，请检查网络连接');
+    } finally {
+      setIsFetchingHot(false);
+    }
+  };
 
   const handleSearchTrends = async () => {
     setIsSearching(true);
@@ -115,6 +145,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
           trendSummary: selectedTrend?.summary || manualText,
           userMaterial: mode === 'manual' ? manualText : undefined,
           styleMode: currentMode,
+          persona,
           apiConfig,
         }),
       });
@@ -240,13 +271,32 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
             <>
               {/* Compact Search Bar */}
               <div className="space-y-2.5 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                    实时社会热点与事件素材库
+                    实时热点与事件素材库
                   </span>
-                  <span className="text-2xs text-stone-400 truncate max-w-[240px]">
-                    {modeMeta.tagline}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleFetchFreeHotBoard('baidu')}
+                      disabled={isFetchingHot}
+                      className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-2xs font-semibold hover:bg-rose-100 flex items-center gap-1 disabled:opacity-50"
+                      title="免费拉取今日百度实时热搜（不消耗 AI 额度）"
+                    >
+                      <Flame className="w-3 h-3" />
+                      <span>{isFetchingHot ? '拉取中...' : '百度今日热搜'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFetchFreeHotBoard('toutiao')}
+                      disabled={isFetchingHot}
+                      className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-2xs font-semibold hover:bg-amber-100 flex items-center gap-1 disabled:opacity-50"
+                      title="免费拉取今日头条实时热榜（不消耗 AI 额度）"
+                    >
+                      <Flame className="w-3 h-3" />
+                      <span>头条热榜</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">

@@ -1,0 +1,20 @@
+services:
+  story-workbench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: everything-has-a-story
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Persist local accounts, story drafts, uploaded/generated images, and git sync repo
+      - ./.local-data:/app/.local-data
+      # Optional: mount host SSH keys (read-only) if you use SSH URLs for Git CLI sync
+      # - ~/.ssh:/root/.ssh:ro

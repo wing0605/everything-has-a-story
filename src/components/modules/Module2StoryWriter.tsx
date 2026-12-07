@@ -21,7 +21,15 @@ import {
   BookOpen,
   SplitSquareVertical,
   Wand2,
+  Undo2,
+  Redo2,
+  ShieldAlert,
+  Bold,
+  Heading2,
+  Quote,
+  ImagePlus,
 } from 'lucide-react';
+import { scanWeChatSensitiveWords } from '../../utils/sensitiveWordScanner';
 
 interface GoldenOpeningOption {
   styleId: string;
@@ -49,7 +57,7 @@ interface BoldHighlightOption {
 }
 
 export const Module2StoryWriter: React.FC = () => {
-  const { currentProject, updateProject, setActiveStep, apiConfig } = useStory();
+  const { currentProject, updateProject, setActiveStep, apiConfig, persona } = useStory();
 
   const currentMode = currentProject.styleMode || 'urban_realism';
   const modeMeta = STYLE_MODES[currentMode];
@@ -71,9 +79,44 @@ export const Module2StoryWriter: React.FC = () => {
   const [writeError, setWriteError] = useState<string | null>(null);
 
   const [selectedText, setSelectedText] = useState('');
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [polishedResult, setPolishedResult] = useState<string | null>(null);
   const [polishMessage, setPolishMessage] = useState<string | null>(null);
+
+  // Undo / Redo history stack for safe AI edits
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+
+  const applyContentWithHistory = (nextContent: string) => {
+    setUndoStack((prev) => [...prev.slice(-29), content]);
+    setRedoStack([]);
+    setContent(nextContent);
+    syncDraft({ content: nextContent });
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prevContent = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-29), content]);
+    setContent(prevContent);
+    syncDraft({ content: prevContent });
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const nextContent = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-29), content]);
+    setContent(nextContent);
+    syncDraft({ content: nextContent });
+  };
+
+  const sensitiveHits = useMemo(
+    () => scanWeChatSensitiveWords(`${title}\n${content}`),
+    [title, content]
+  );
 
   // Researched WeChat Writing Craft Coach States
   const [coachLoading, setCoachLoading] = useState<string | null>(null);
@@ -173,8 +216,7 @@ export const Module2StoryWriter: React.FC = () => {
     }
 
     const formatted = rebuilt.join('\n').replace(/\n{3,}/g, '\n\n');
-    setContent(formatted);
-    syncDraft({ content: formatted });
+    applyContentWithHistory(formatted);
     setPolishMessage('已自动按手机端「单段不超过3行」标准完成智能分段！');
     setTimeout(() => setPolishMessage(null), 3000);
   };
@@ -187,6 +229,7 @@ export const Module2StoryWriter: React.FC = () => {
         const text = editorRef.current.value.substring(start, end);
         if (text.trim().length > 5) {
           setSelectedText(text);
+          setSelectionRange({ start, end });
           setPolishedResult(null);
           setLeftTab('polish');
         }
@@ -234,29 +277,82 @@ export const Module2StoryWriter: React.FC = () => {
   const handleWriteStory = async () => {
     setIsWritingStory(true);
     setWriteError(null);
+    const previousContent = content;
+    const payload = {
+      title,
+      protagonist,
+      beats: selectedAngle?.threeActBeats,
+      outline,
+      customNotes,
+      styleMode: currentMode,
+      persona,
+      apiConfig,
+    };
+
     try {
-      const res = await fetch('/api/write-story', {
+      const res = await fetch('/api/write-story-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          protagonist,
-          beats: selectedAngle?.threeActBeats,
-          outline,
-          customNotes,
-          styleMode: currentMode,
-          apiConfig,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
+
+      if (res.ok && res.body && res.headers.get('content-type')?.includes('text/event-stream')) {
+        setUndoStack((prev) => [...prev.slice(-29), previousContent]);
+        setRedoStack([]);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let accumulated = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() || '';
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line.startsWith('data:')) continue;
+            try {
+              const evt = JSON.parse(line.slice(5).trim());
+              if (evt.error) {
+                throw new Error(evt.error);
+              }
+              if (evt.delta) {
+                accumulated += evt.delta;
+                setContent(accumulated);
+              }
+            } catch (e: any) {
+              if (e?.message && !e.message.includes('JSON')) {
+                throw e;
+              }
+            }
+          }
+        }
+
+        if (accumulated.trim()) {
+          syncDraft({ content: accumulated });
+        } else {
+          setContent(previousContent);
+          setWriteError('流式成稿未返回内容，请重试');
+        }
+        return;
+      }
+
+      // Fallback to standard JSON endpoint
+      const fallbackRes = await fetch('/api/write-story', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await fallbackRes.json();
       if (data.success && data.content) {
-        setContent(data.content);
-        syncDraft({ content: data.content });
+        applyContentWithHistory(data.content);
       } else {
         setWriteError(data.error || '成稿生成失败，请稍后重试');
       }
-    } catch {
-      setWriteError('网络连接异常');
+    } catch (err: any) {
+      setWriteError(err?.message || '网络连接异常');
     } finally {
       setIsWritingStory(false);
     }
@@ -296,12 +392,23 @@ export const Module2StoryWriter: React.FC = () => {
 
   const handleApplyPolishedText = () => {
     if (!polishedResult || !selectedText) return;
-    const newContent = content.replace(selectedText, polishedResult);
-    setContent(newContent);
-    syncDraft({ content: newContent });
+    let newContent: string;
+    if (
+      selectionRange &&
+      content.slice(selectionRange.start, selectionRange.end) === selectedText
+    ) {
+      newContent =
+        content.slice(0, selectionRange.start) +
+        polishedResult +
+        content.slice(selectionRange.end);
+    } else {
+      newContent = content.replace(selectedText, polishedResult);
+    }
+    applyContentWithHistory(newContent);
     setSelectedText('');
+    setSelectionRange(null);
     setPolishedResult(null);
-    setPolishMessage('已成功替换进正文！');
+    setPolishMessage('已精准替换进正文！（支持顶部一键撤销）');
     setTimeout(() => setPolishMessage(null), 3000);
   };
 
@@ -343,45 +450,67 @@ export const Module2StoryWriter: React.FC = () => {
     if (blocks.length > 1) {
       blocks[0] = openingText.trim();
       const updated = blocks.join('\n\n');
-      setContent(updated);
-      syncDraft({ content: updated });
+      applyContentWithHistory(updated);
     } else {
       const updated = `${openingText.trim()}\n\n${content}`;
-      setContent(updated);
-      syncDraft({ content: updated });
+      applyContentWithHistory(updated);
     }
   };
 
   const handleInsertHook = (hook: RhythmHookOption) => {
     if (!hook.anchorSnippet || !content.includes(hook.anchorSnippet)) {
       const updated = `${content}\n\n${hook.insertText}`;
-      setContent(updated);
-      syncDraft({ content: updated });
+      applyContentWithHistory(updated);
       return;
     }
     const idx = content.indexOf(hook.anchorSnippet) + hook.anchorSnippet.length;
     const before = content.slice(0, idx);
     const after = content.slice(idx);
     const updated = `${before}\n\n${hook.insertText}\n\n${after.replace(/^\s+/, '')}`;
-    setContent(updated);
-    syncDraft({ content: updated });
+    applyContentWithHistory(updated);
   };
 
   const handleApplyBoldSentence = (sentence: string) => {
     const clean = sentence.replace(/\*\*/g, '').trim();
     if (!clean || !content.includes(clean) || content.includes(`**${clean}**`)) return;
     const updated = content.replace(clean, `**${clean}**`);
-    setContent(updated);
-    syncDraft({ content: updated });
+    applyContentWithHistory(updated);
   };
 
   const handleConfirmImport = () => {
     if (!importText.trim()) return;
     const trimmed = importText.trim();
-    setContent(trimmed);
-    syncDraft({ content: trimmed });
+    applyContentWithHistory(trimmed);
     setShowImportModal(false);
     setImportText('');
+  };
+
+  const handleUpdateOutlineBeat = (idx: number, field: keyof StoryOutlineBeat, value: string) => {
+    const updated = outline.map((b, i) => (i === idx ? { ...b, [field]: value } : b));
+    setOutline(updated);
+    syncDraft({ outline: updated });
+  };
+
+  const handleInsertFormat = (type: 'h2' | 'bold' | 'quote' | 'image') => {
+    const el = editorRef.current;
+    const start = el ? el.selectionStart : content.length;
+    const end = el ? el.selectionEnd : content.length;
+    const sel = content.slice(start, end);
+    let inserted = '';
+
+    if (type === 'h2') {
+      inserted = `\n\n### ${sel || '小标题名称'}\n\n`;
+    } else if (type === 'bold') {
+      inserted = `**${sel || '需要加粗的金句'}**`;
+    } else if (type === 'quote') {
+      inserted = `\n\n> ${sel || '这里是一段醒目的引用金句或避坑小贴士'}\n\n`;
+    } else if (type === 'image') {
+      const nextNum = (content.match(/\[插图\s*\d+\]/g) || []).length + 1;
+      inserted = `\n\n[插图${nextNum}]\n\n`;
+    }
+
+    const updated = (content.slice(0, start) + inserted + content.slice(end)).replace(/\n{3,}/g, '\n\n');
+    applyContentWithHistory(updated);
   };
 
   const actionIcons = [Coffee, Flame, Scissors, Feather];
@@ -391,16 +520,26 @@ export const Module2StoryWriter: React.FC = () => {
       {/* Compact Top Editing Header */}
       <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              syncDraft({ title: e.target.value });
-            }}
-            placeholder="输入文章标题..."
-            className="flex-1 min-w-[180px] px-3 py-1.5 text-sm font-editorial-serif font-bold bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
-          />
+          <div className="relative flex-1 min-w-[180px]">
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                syncDraft({ title: e.target.value });
+              }}
+              placeholder="输入文章标题（公众号上限32字）..."
+              className="w-full pl-3 pr-14 py-1.5 text-sm font-editorial-serif font-bold bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+            />
+            <span
+              title="微信公众号标题硬上限为 32 字"
+              className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs font-mono tabular-nums ${
+                title.trim().length > 32 ? 'text-rose-600 font-bold' : 'text-stone-400'
+              }`}
+            >
+              {title.trim().length}/32
+            </span>
+          </div>
           <input
             type="text"
             value={protagonist}
@@ -500,19 +639,28 @@ export const Module2StoryWriter: React.FC = () => {
                     {outline.map((beat, idx) => (
                       <div
                         key={idx}
-                        className="p-3 rounded-lg border border-stone-100 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-800/40 text-xs space-y-1"
+                        className="p-2.5 rounded-lg border border-stone-100 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-800/40 text-xs space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
-                            {beat.title}
-                          </span>
-                          <span className="text-2xs text-stone-400 font-mono shrink-0">
-                            {beat.targetWordCount}
-                          </span>
+                          <input
+                            type="text"
+                            value={beat.title}
+                            onChange={(e) => handleUpdateOutlineBeat(idx, 'title', e.target.value)}
+                            className="flex-1 bg-transparent font-bold text-stone-900 dark:text-stone-100 font-editorial-serif focus:outline-none focus:bg-white dark:focus:bg-stone-900 rounded px-1"
+                          />
+                          <input
+                            type="text"
+                            value={beat.targetWordCount}
+                            onChange={(e) => handleUpdateOutlineBeat(idx, 'targetWordCount', e.target.value)}
+                            className="w-16 text-right bg-transparent text-2xs text-stone-400 font-mono shrink-0 focus:outline-none focus:bg-white dark:focus:bg-stone-900 rounded px-1"
+                          />
                         </div>
-                        <p className="text-stone-600 dark:text-stone-400 leading-relaxed text-2xs">
-                          {beat.action}
-                        </p>
+                        <textarea
+                          rows={2}
+                          value={beat.action}
+                          onChange={(e) => handleUpdateOutlineBeat(idx, 'action', e.target.value)}
+                          className="w-full bg-transparent text-stone-600 dark:text-stone-400 leading-relaxed text-2xs resize-none focus:outline-none focus:bg-white dark:focus:bg-stone-900 rounded px-1"
+                        />
                       </div>
                     ))}
                   </div>
@@ -830,8 +978,8 @@ export const Module2StoryWriter: React.FC = () => {
 
         {/* Right Pane (7 cols): Full-Height Distraction-Free Editor */}
         <div className="lg:col-span-7 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col min-h-0 overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between text-xs shrink-0">
-            <div className="flex items-center gap-3 text-stone-600 dark:text-stone-400">
+          <div className="px-4 py-2.5 border-b border-stone-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div className="flex items-center gap-2.5 text-stone-600 dark:text-stone-400 flex-wrap">
               <span className="flex items-center gap-1 font-medium">
                 <FileText className="w-3.5 h-3.5 text-amber-600" />
                 <span className="font-mono tabular-nums font-bold text-stone-900 dark:text-stone-100">
@@ -851,17 +999,94 @@ export const Module2StoryWriter: React.FC = () => {
                     onClick={handleAutoSplitLongParagraphs}
                     className="text-amber-700 dark:text-amber-400 hover:underline font-medium"
                   >
-                    {breathabilityStats.longParagraphCount}处长段可一键拆分
+                    {breathabilityStats.longParagraphCount}处长段可拆分
                   </button>
+                </>
+              )}
+              {sensitiveHits.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span
+                    title={sensitiveHits.map((h) => `${h.word}（${h.category}）`).join('、')}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-2xs font-semibold"
+                  >
+                    <ShieldAlert className="w-3 h-3" />
+                    <span>{sensitiveHits.length} 处敏感词提醒</span>
+                  </span>
                 </>
               )}
             </div>
 
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                title="撤销上一步修改"
+                className="p-1.5 rounded border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-amber-500 disabled:opacity-35"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                title="重做修改"
+                className="p-1.5 rounded border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-amber-500 disabled:opacity-35"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setLeftTab('craft')}
+                className="ml-1 text-2xs text-amber-700 dark:text-amber-400 hover:underline font-medium"
+              >
+                习作工具 →
+              </button>
+            </div>
+          </div>
+
+          {/* Zero-Markdown Beginner Formatting Toolbar */}
+          <div className="px-4 py-1.5 border-b border-stone-100 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-800/40 flex items-center gap-1.5 overflow-x-auto shrink-0">
+            <span className="text-2xs text-stone-400 mr-1 whitespace-nowrap">快捷排版（不用记语法）：</span>
             <button
-              onClick={() => setLeftTab('craft')}
-              className="text-2xs text-amber-700 dark:text-amber-400 hover:underline font-medium"
+              type="button"
+              onClick={() => handleInsertFormat('h2')}
+              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
             >
-              公众号习作工具 →
+              <Heading2 className="w-3 h-3 text-amber-600" />
+              <span>小标题</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleInsertFormat('bold')}
+              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
+            >
+              <Bold className="w-3 h-3 text-amber-600" />
+              <span>加粗选中</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleInsertFormat('quote')}
+              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
+            >
+              <Quote className="w-3 h-3 text-amber-600" />
+              <span>引用卡片</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleInsertFormat('image')}
+              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
+            >
+              <ImagePlus className="w-3 h-3 text-amber-600" />
+              <span>插入插图位</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAutoSplitLongParagraphs}
+              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
+            >
+              <SplitSquareVertical className="w-3 h-3 text-amber-600" />
+              <span>一键分段</span>
             </button>
           </div>
 

@@ -12,12 +12,14 @@ import {
   Bookmark,
   Server,
   GitBranch,
+  Sparkles,
 } from 'lucide-react';
 
 export const Sidebar: React.FC<{
   onOpenApiConfig?: () => void;
   onOpenGitHubSync?: () => void;
-}> = ({ onOpenApiConfig, onOpenGitHubSync }) => {
+  onOpenPersona?: () => void;
+}> = ({ onOpenApiConfig, onOpenGitHubSync, onOpenPersona }) => {
   const {
     currentProject,
     activeStep,
@@ -25,6 +27,8 @@ export const Sidebar: React.FC<{
     resetToDemo,
     apiConfig,
     selectedGitHubRepo,
+    isProMode,
+    persona,
   } = useStory();
 
   const draft = currentProject.storyDraft;
@@ -141,8 +145,26 @@ export const Sidebar: React.FC<{
         })}
       </nav>
 
-      {/* Engine & GitHub Quick Triggers */}
+      {/* Persona, Engine & (Pro) Git Quick Triggers */}
       <div className="space-y-2">
+        {onOpenPersona && (
+          <button
+            onClick={onOpenPersona}
+            className="w-full px-3.5 py-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>我的写作人设</span>
+              </span>
+              <span className="text-amber-600">{persona.enabled ? '已开启' : '未开启'}</span>
+            </div>
+            <div className="text-2xs text-stone-500 truncate">
+              {persona.identity || '点击设置你的口吻与读者'}
+            </div>
+          </button>
+        )}
+
         {onOpenApiConfig && (
           <button
             onClick={onOpenApiConfig}
@@ -151,17 +173,17 @@ export const Sidebar: React.FC<{
             <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
               <span className="flex items-center gap-1.5">
                 <Server className="w-3.5 h-3.5 text-amber-600" />
-                <span>模型引擎</span>
+                <span>AI 写作引擎</span>
               </span>
-              <span className="text-amber-600">配置</span>
+              <span className="text-amber-600">{apiConfig.apiKey ? '已配置' : '去填 Key'}</span>
             </div>
             <div className="text-2xs text-stone-500 font-mono truncate">
-              {apiConfig.provider === 'universal' ? `通用 · ${apiConfig.textModel}` : `Gemini · ${apiConfig.textModel}`}
+              {apiConfig.provider === 'universal' ? `${apiConfig.textModel}` : `Gemini · ${apiConfig.textModel}`}
             </div>
           </button>
         )}
 
-        {onOpenGitHubSync && (
+        {isProMode && onOpenGitHubSync && (
           <button
             onClick={onOpenGitHubSync}
             className="w-full px-3.5 py-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
@@ -169,12 +191,12 @@ export const Sidebar: React.FC<{
             <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
               <span className="flex items-center gap-1.5">
                 <GitBranch className="w-3.5 h-3.5 text-amber-600" />
-                <span>GitHub 私有库</span>
+                <span>Git 仓库同步</span>
               </span>
-              <span className="text-amber-600">同步</span>
+              <span className="text-amber-600">推送/拉取</span>
             </div>
             <div className="text-2xs text-stone-500 font-mono truncate">
-              {selectedGitHubRepo || '未绑定仓库 · 点击创建'}
+              {selectedGitHubRepo || '未绑定远端 · 点击配置'}
             </div>
           </button>
         )}

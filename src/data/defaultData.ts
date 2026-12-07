@@ -7,18 +7,67 @@ import {
 } from '../types/story';
 
 export const DEFAULT_API_CONFIG: UniversalApiConfig = {
-  provider: 'gemini',
-  baseUrl: 'https://api.openai.com/v1',
-  textModel: 'gemini-4-hydrogen',
+  provider: 'universal',
+  apiKey: '',
+  baseUrl: 'https://api.deepseek.com/v1',
+  textModel: 'deepseek-chat',
   imageEndpoint: '',
-  imageModel: 'gemini-3.1-flash-lite-image',
+  imageApiKey: '',
+  imageModel: 'dall-e-3',
   searchEndpoint: '',
   enableGoogleSearch: true,
-  timeoutMs: 30000,
+  timeoutMs: 60000,
   universalTemperature: 0.7,
 };
 
+export const DEFAULT_PERSONA = {
+  identity: '普通上班族 / 爱记录生活的写作者',
+  audience: '同样在努力生活的年轻读者',
+  tone: '真诚、平实、像朋友聊天，不说教',
+  enabled: true,
+};
+
 export const STYLE_MODES: Record<StoryStyleMode, StyleModeMeta> = {
+  life_essay: {
+    id: 'life_essay',
+    name: '生活感悟 · 个人成长',
+    shortLabel: '生活感悟',
+    tagline: '新手最易上手 · 真诚聊天式随笔与成长记录',
+    description: '从日常小事、情绪困惑或书影音切入，像和老朋友深夜聊天一样自然表达，自带高共鸣与收藏价值。',
+    defaultStylePreset: '温暖治愈绘本风',
+    categories: [
+      { id: 'growth', label: '个人成长 · 心态调整' },
+      { id: 'daily_life', label: '生活日常 · 治愈瞬间' },
+      { id: 'reading', label: '读书观影 · 灵感笔记' },
+      { id: 'relationship', label: '人际关系 · 情感随笔' },
+    ],
+    polishActions: [
+      { id: 'add_life_details', label: '增加真实生活画面感' },
+      { id: 'enhance_conflict', label: '增强心态转折与共鸣' },
+      { id: 'remove_ai_flavour', label: '去掉鸡汤味与AI腔', primary: true },
+      { id: 'continue_writing', label: '顺着往下自然续写' },
+    ],
+  },
+  practical_guide: {
+    id: 'practical_guide',
+    name: '干货清单 · 避坑指南',
+    shortLabel: '干货清单',
+    tagline: '高收藏转发 · 分点清晰、小白看完就能照做',
+    description: '把经验、技巧、消费避坑或学习方法拆成 3-5 个清晰步骤，大白话讲透，适合涨粉和长尾搜索流量。',
+    defaultStylePreset: '现代极简桌面实拍',
+    categories: [
+      { id: 'efficiency', label: '职场效率 · 实用技巧' },
+      { id: 'pitfalls', label: '消费避坑 · 生活常识' },
+      { id: 'learning', label: '学习方法 · 副业入门' },
+      { id: 'tools', label: '好物工具 · 清单推荐' },
+    ],
+    polishActions: [
+      { id: 'add_life_details', label: '补充具体步骤与小例子' },
+      { id: 'enhance_conflict', label: '加入常见误区对比' },
+      { id: 'remove_ai_flavour', label: '改成通俗大白话', primary: true },
+      { id: 'continue_writing', label: '再补充一条实用建议' },
+    ],
+  },
   urban_realism: {
     id: 'urban_realism',
     name: '都市烟火 · 现实短篇',
@@ -122,6 +171,42 @@ export const STYLE_MODES: Record<StoryStyleMode, StyleModeMeta> = {
 };
 
 export const SAMPLE_TRENDS_BY_MODE: Record<StoryStyleMode, TrendItem[]> = {
+  life_essay: [
+    {
+      id: 'life-trend-1',
+      title: '“公园20分钟效应”爆火：为什么逛公园比躺着刷手机更解压',
+      category: 'daily_life',
+      summary: '越来越多打工人发现，下班或周末不带目的去公园走20分钟、看看树和散步的老人，比躺在床上刷两小时短视频更能缓解精神内耗。',
+      humanInterestAngle: '从一次普通的周末散步切入，聊聊成年人如何低成本找回生活的松弛感。',
+      sourceSummary: '生活方式热议 · 高共鸣话题',
+    },
+    {
+      id: 'life-trend-2',
+      title: '30岁以后我戒掉了“讨好型社交”，生活反而轻松了一半',
+      category: 'growth',
+      summary: '不少人分享自己在工作几年后，慢慢学会拒绝无效聚会、不再因为别人一句话反复内耗，把精力留给真正重要的人和事。',
+      humanInterestAngle: '用 2-3 个日常小瞬间，写出成年人建立边界感后的真实舒展。',
+      sourceSummary: '个人成长 · 职场心态观察',
+    },
+  ],
+  practical_guide: [
+    {
+      id: 'guide-trend-1',
+      title: '零基础写公众号，最容易踩的 5 个新手坑（附直接照做清单）',
+      category: 'learning',
+      summary: '很多新手刚注册公众号，花 3 小时纠结排版模板、写了两千字没人看，其实只要抓住“标题说人话、一段不超过3行、坚持日更或周更”就能超过80%的账号。',
+      humanInterestAngle: '给想开始副业或个人表达的新手一份不贩卖焦虑的实操入门指南。',
+      sourceSummary: '自媒体入门 · 实操避坑',
+    },
+    {
+      id: 'guide-trend-2',
+      title: '租房/装修/买日用品时，哪些钱千万别省、哪些智商税直接跳过',
+      category: 'pitfalls',
+      summary: '结合普通人日常消费真实踩坑经验，整理出清晰可对照的“该花 vs 该省”消费清单，实用性极强，读者最爱转发给家人朋友。',
+      humanInterestAngle: '高实用、高收藏的日常干货清单体裁。',
+      sourceSummary: '居家生活 · 避坑清单',
+    },
+  ],
   urban_realism: [
     {
       id: 'sample-trend-1',
