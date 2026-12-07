@@ -25,6 +25,7 @@ import {
   TEXT_COVER_TEMPLATES,
   generateAndSaveTextCover,
 } from '../../utils/textCoverGenerator';
+import { withBasePath } from '../../utils/assetUrl';
 
 const STYLE_PRESETS = [
   {
@@ -451,7 +452,7 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                   <div className="w-20 aspect-video rounded-lg bg-stone-200 dark:bg-stone-800 overflow-hidden shrink-0 flex items-center justify-center border border-stone-200 dark:border-stone-700">
                     {item.generatedImageUrl ? (
                       <img
-                        src={item.generatedImageUrl}
+                        src={withBasePath(item.generatedImageUrl)}
                         alt={item.placement}
                         className="w-full h-full object-cover"
                       />
@@ -547,7 +548,7 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                 >
                   {activeItem.generatedImageUrl ? (
                     <img
-                      src={activeItem.generatedImageUrl}
+                      src={withBasePath(activeItem.generatedImageUrl)}
                       alt={activeItem.sceneDescription}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"

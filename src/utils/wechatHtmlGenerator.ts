@@ -1,4 +1,5 @@
 import { StoryProject, WeChatTheme } from '../types/story';
+import { withBasePath } from './assetUrl';
 
 export interface WeChatThemeStyle {
   bg: string;
@@ -213,7 +214,7 @@ export function generateWeChatInlineHtml(project: StoryProject): string {
   if (settings.showCoverInBody && coverImage?.generatedImageUrl) {
     coverHtml = `
       <div style="margin: 0 0 24px 0; text-align: center;">
-        <img src="${coverImage.generatedImageUrl}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="封面图" />
+        <img src="${withBasePath(coverImage.generatedImageUrl)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="封面图" />
       </div>
     `;
   }
@@ -254,7 +255,7 @@ export function generateWeChatInlineHtml(project: StoryProject): string {
     if (!ill?.generatedImageUrl) return '';
     return `
       <div style="margin: 24px 0; text-align: center;">
-        <img src="${ill.generatedImageUrl}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${escapeHtml(ill.sceneDescription)}" />
+        <img src="${withBasePath(ill.generatedImageUrl)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${escapeHtml(ill.sceneDescription)}" />
         <p style="font-size: 12px; color: #888888; margin-top: 8px; font-family: ${currentTheme.fontFamily};">${escapeHtml(ill.sceneDescription)}</p>
       </div>
     `;
