@@ -17,11 +17,11 @@ RUN npm run build
 RUN mkdir -p /app/.local-data/images
 
 ENV NODE_ENV=production
-ENV PORT=3000
+ENV PORT=3001
 
-EXPOSE 3000
+EXPOSE 3001
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1
+  CMD curl -fsS http://127.0.0.1:3001/api/health || exit 1
 
 CMD ["npm", "run", "start"]

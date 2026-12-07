@@ -1066,7 +1066,7 @@ registerWeChatRoutes(app);
 // -------------------------------------------------------------
 // Dev & Production Server Routing
 // -------------------------------------------------------------
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3001;
 const isProd = process.env.NODE_ENV === 'production';
 
 async function startServer() {

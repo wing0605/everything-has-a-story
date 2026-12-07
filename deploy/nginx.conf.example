@@ -11,7 +11,7 @@ server {
 
     # SSE 流式写作专用路由：关闭代理缓冲，确保文字逐字实时输出
     location /api/write-story-stream {
-        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -27,7 +27,7 @@ server {
 
     # 常规 API 与静态前端路由
     location / {
-        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";

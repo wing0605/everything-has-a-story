@@ -6,10 +6,10 @@ services:
     container_name: everything-has-a-story
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:3000"
+      - "${PORT:-3001}:3001"
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - PORT=3001
     env_file:
       - path: .env
         required: false

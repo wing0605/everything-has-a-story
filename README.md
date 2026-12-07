@@ -27,11 +27,11 @@
 # 1. 安装依赖
 npm install
 
-# 2. 启动开发服务器（默认 http://localhost:3000）
+# 2. 启动开发服务器（默认 http://localhost:3001）
 npm run dev
 ```
 
-启动后打开 `http://localhost:3000`，点击右上角 **「接口」** 选择任意开放模型平台并填入你的 API Key 即可开始创作（无需配置 `.env`）。
+启动后打开 `http://localhost:3001`，点击右上角 **「接口」** 选择任意开放模型平台并填入你的 API Key 即可开始创作（无需配置 `.env`）。
 
 ## 常用脚本
 
