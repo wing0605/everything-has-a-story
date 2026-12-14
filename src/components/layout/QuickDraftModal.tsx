@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { STYLE_MODES } from '../../data/defaultData';
 import { StoryStyleMode } from '../../types/story';
+import { fillQuickDraft, parseQuickDraft } from '../../utils/quickDraft';
 import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
 import { X, Sparkles, RotateCw, AlertCircle, Zap } from 'lucide-react';
 
@@ -17,7 +18,7 @@ export const QuickDraftModal: React.FC<{
   onClose: () => void;
   onOpenApiConfig: () => void;
 }> = ({ isOpen, onClose, onOpenApiConfig }) => {
-  const { currentProject, updateProject, setActiveStep, apiConfig, persona } = useStory();
+  const { currentProject, createNewProject, apiConfig, persona } = useStory();
   const [idea, setIdea] = useState('');
   const [styleMode, setStyleMode] = useState<StoryStyleMode>('life_essay');
   const [isGenerating, setIsGenerating] = useState(false);
@@ -35,7 +36,9 @@ export const QuickDraftModal: React.FC<{
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!idea.trim()) {
+    const sourceIdea = idea.trim();
+    if (isGenerating) return;
+    if (!sourceIdea) {
       setError('请先输入一句话，告诉我你想写什么主题');
       return;
     }
@@ -48,78 +51,34 @@ export const QuickDraftModal: React.FC<{
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          idea: idea.trim(),
+          idea: sourceIdea,
           styleMode,
           persona,
           apiConfig,
         }),
       });
       const data = await res.json();
-      if (!data.success || !data.result) {
-        setError(data.error || '生成失败，请检查右上角 AI 接口密钥是否已填写');
+      if (!res.ok || !data.success) {
+        setError(data.error || '生成失败，请检查 AI 接口配置。');
         return;
       }
-
-      const r = data.result;
+      const result = parseQuickDraft(data.result);
+      if (!result) {
+        setError('模型没有返回有效的标题或正文，请重试。原稿未改动。');
+        return;
+      }
       const modeMeta = STYLE_MODES[styleMode];
       const coverUrl = await generateAndSaveTextCover({
-        title: r.title,
-        subtitle: r.coverSubtitle || r.digest?.slice(0, 22),
+        title: result.title,
+        subtitle: result.coverSubtitle || result.digest.slice(0, 22),
         tag: modeMeta.shortLabel,
         author: currentProject.layoutSettings.authorName,
         templateId: styleMode === 'practical_guide' ? 'deep_ocean' : 'warm_paper',
-      });
+      }).catch(() => '');
 
-      const content = String(r.content || '').trim();
-      const wordCount = content.length;
-
-      updateProject((prev) => ({
-        ...prev,
-        title: r.title,
-        styleMode,
-        currentStep: 4,
-        trendSource: {
-          ...prev.trendSource,
-          mode: 'manual',
-          manualText: idea.trim(),
-        },
-        storyDraft: {
-          ...prev.storyDraft,
-          title: r.title,
-          content,
-          wordCount,
-          readingTimeMinutes: Math.max(1, Math.ceil(wordCount / 400)),
-        },
-        illustrations: [
-          {
-            id: `cover-${Date.now()}`,
-            type: 'cover',
-            placement: '公众号顶部封面（2.35:1 极简杂志文字封面）',
-            sceneDescription: r.coverSubtitle || r.title,
-            promptZh: r.title,
-            promptEn: 'Minimalist editorial magazine cover',
-            stylePreset: modeMeta.defaultStylePreset,
-            aspectRatio: '16:9',
-            generatedImageUrl: coverUrl,
-          },
-        ],
-        publishAudit: {
-          titles: {
-            narrative: r.title,
-            emotional: r.title,
-            suspense: r.title,
-          },
-          digest: r.digest || content.slice(0, 100),
-          interactiveQuestion: r.interactiveQuestion || '你也有类似的经历吗？欢迎在评论区聊聊。',
-          complianceTips: [
-            '已由一键极速模式生成初稿，建议通读一遍并补充 1-2 句你自己的真实小经历，更有个人温度。',
-            '已为你自动生成 900×383 极简文字封面，如需更换图片可前往模块 03。',
-          ],
-          topicTags: Array.isArray(r.topicTags) ? r.topicTags : [],
-        },
-      }));
-
-      setActiveStep(4);
+      createNewProject(result.title, styleMode, (blank) =>
+        fillQuickDraft({ ...blank, layoutSettings: { ...currentProject.layoutSettings } }, result, { idea: sourceIdea, styleMode, coverUrl })
+      );
       setIdea('');
       onClose();
     } catch (err: any) {
@@ -139,12 +98,13 @@ export const QuickDraftModal: React.FC<{
               <span>一句话极速出稿（新手推荐）</span>
             </h3>
             <p className="text-xs text-stone-500 mt-1">
-              输入一句话想法，30 秒自动完成：起标题 → 写正文 → 做 900×383 文字封面 → 排好微信版式，直接可发！
+              输入一句话，生成带标题、封面和微信排版的待审新草稿，不会覆盖正在编辑的稿子。
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            disabled={isGenerating}
             className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700"
           >
             <X className="w-5 h-5" />
@@ -227,6 +187,7 @@ export const QuickDraftModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
+              disabled={isGenerating}
               className="px-4 py-2 text-xs text-stone-500"
             >
               取消
@@ -244,7 +205,7 @@ export const QuickDraftModal: React.FC<{
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>一键生成完整公众号文章</span>
+                  <span>生成新草稿</span>
                 </>
               )}
             </button>

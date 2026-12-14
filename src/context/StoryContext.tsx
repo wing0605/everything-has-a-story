@@ -46,7 +46,7 @@ interface StoryContextType {
   setActiveStep: (step: number) => void;
   setStyleMode: (mode: StoryStyleMode) => void;
   updateProject: (updater: (prev: StoryProject) => StoryProject) => void;
-  createNewProject: (title?: string, mode?: StoryStyleMode) => void;
+  createNewProject: (title?: string, mode?: StoryStyleMode, initialize?: (draft: StoryProject) => StoryProject) => void;
   switchProject: (projectId: string) => void;
   deleteProject: (projectId: string) => void;
   exportProjectJson: () => void;
@@ -682,14 +682,18 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   };
 
-  const createNewProject = (customTitle?: string, mode?: StoryStyleMode) => {
+  const createNewProject = (
+    customTitle?: string,
+    mode?: StoryStyleMode,
+    initialize?: (draft: StoryProject) => StoryProject,
+  ) => {
     const targetMode: StoryStyleMode =
       mode || localAccount?.preferredMode || currentProject.styleMode || 'urban_realism';
     const modeMeta = STYLE_MODES[targetMode];
     const nowMs = Date.now();
-    const newProj: StoryProject = {
+    const draft: StoryProject = {
       ...DEFAULT_PROJECT,
-      id: `project-${nowMs}`,
+      id: `project-${nowMs}-${Math.random().toString(36).slice(2, 10)}`,
       title:
         customTitle ||
         `新建${modeMeta.shortLabel}草稿 ${new Date(nowMs).toLocaleDateString('zh-CN', {
@@ -732,9 +736,10 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       publishAudit: undefined,
     };
 
+    const newProj = initialize ? initialize(draft) : draft;
     setProjects((prev) => [newProj, ...prev]);
     setCurrentId(newProj.id);
-    setActiveStepState(1);
+    setActiveStepState(newProj.currentStep);
     scheduleLocalDiskSave(newProj.id);
   };
 

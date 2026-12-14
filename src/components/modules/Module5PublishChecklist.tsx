@@ -7,6 +7,7 @@ import {
   checkWeChatHardLimits,
 } from '../../utils/sensitiveWordScanner';
 import JSZip from 'jszip';
+import { addPortableArticle, publishArchiveName } from '../../utils/publishArchive';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -45,6 +46,7 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [isZipping, setIsZipping] = useState(false);
+  const [zipNotice, setZipNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [doneSteps, setDoneSteps] = useState<{ title?: boolean; cover?: boolean; body?: boolean; digest?: boolean }>({});
 
@@ -193,9 +195,10 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
 
   const handleDownloadFullZip = async () => {
     setIsZipping(true);
+    setZipNotice(null);
     try {
       const zip = new JSZip();
-      const folderName = `${draft.title || '发布包'}_${new Date().toISOString().slice(0, 10)}`;
+      const folderName = publishArchiveName(draft.title, new Date().toISOString().slice(0, 10));
       const folder = zip.folder(folderName) || zip;
 
       const mdContent = `# ${draft.title}\n\n**体裁模式**：${modeMeta.name}\n**作者**：${
@@ -204,7 +207,6 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
         audit?.interactiveQuestion || '欢迎在评论区分享你的想法'
       }`;
       folder.file('正文.md', mdContent);
-      folder.file('公众号排版.html', generateWeChatInlineHtml(currentProject));
 
       const promptsTxt = (currentProject.illustrations || [])
         .map(
@@ -242,36 +244,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
       folder.file('发布物料与合规备忘.txt', metaTxt);
       folder.file('project.json', JSON.stringify(currentProject, null, 2));
 
-      // Pack ALL images: DataURL, /local-images/*, /src/assets/*, and remote URLs
-      const imgFolder = folder.folder('配图素材');
-      if (imgFolder && currentProject.illustrations) {
-        for (const ill of currentProject.illustrations) {
-          const url = ill.generatedImageUrl;
-          if (!url) continue;
-          if (url.startsWith('data:image/')) {
-            const matches = url.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/);
-            if (matches && matches[2]) {
-              const ext = matches[1] === 'jpeg' ? 'jpg' : matches[1];
-              imgFolder.file(`${ill.id}.${ext}`, matches[2], { base64: true });
-            }
-          } else {
-            try {
-              const res = await fetch(url);
-              if (res.ok) {
-                const blob = await res.blob();
-                const ext = blob.type.includes('png')
-                  ? 'png'
-                  : blob.type.includes('webp')
-                  ? 'webp'
-                  : 'jpg';
-                imgFolder.file(`${ill.id}.${ext}`, blob);
-              }
-            } catch (e) {
-              console.warn(`Skipped packing image ${ill.id}:`, e);
-            }
-          }
-        }
-      }
+      const warnings = await addPortableArticle(folder, currentProject);
 
       const content = await zip.generateAsync({ type: 'blob' });
       const downloadUrl = URL.createObjectURL(content);
@@ -281,8 +254,10 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(downloadUrl);
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      if (warnings.length) setZipNotice(`已下载 ZIP，但有 ${warnings.length} 张图片未打包，详见压缩包内的配图提醒。`);
     } catch (err) {
+      setZipNotice('打包失败，请重试。原稿未改动。');
       console.error('Failed to create zip package:', err);
     } finally {
       setIsZipping(false);
@@ -391,6 +366,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
         </div>
       </div>
 
+      {zipNotice && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{zipNotice}</p>}
       {auditError && (
         <div className="p-2.5 bg-rose-50 dark:bg-rose-950/20 text-rose-800 dark:text-rose-300 text-xs rounded-xl border border-rose-200 dark:border-rose-900 flex items-center gap-2 shrink-0">
           <AlertCircle className="w-4 h-4 shrink-0" />

@@ -194,7 +194,7 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
   return blocks;
 }
 
-export function generateWeChatInlineHtml(project: StoryProject): string {
+export function generateWeChatInlineHtml(project: StoryProject, resolveImageUrl: (url: string) => string = withBasePath): string {
   const settings = project.layoutSettings;
   const draft = project.storyDraft;
   const illustrations = project.illustrations || [];
@@ -210,11 +210,12 @@ export function generateWeChatInlineHtml(project: StoryProject): string {
   }
 
   const coverImage = illustrations.find((ill) => ill.type === 'cover');
+  const coverUrl = coverImage?.generatedImageUrl ? resolveImageUrl(coverImage.generatedImageUrl) : '';
   let coverHtml = '';
-  if (settings.showCoverInBody && coverImage?.generatedImageUrl) {
+  if (settings.showCoverInBody && coverUrl) {
     coverHtml = `
       <div style="margin: 0 0 24px 0; text-align: center;">
-        <img src="${withBasePath(coverImage.generatedImageUrl)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="封面图" />
+        <img src="${escapeHtml(coverUrl)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="封面图" />
       </div>
     `;
   }
@@ -252,10 +253,11 @@ export function generateWeChatInlineHtml(project: StoryProject): string {
 
   const renderIllustrationHtml = (illIdx: number) => {
     const ill = articleIllustrations[illIdx];
-    if (!ill?.generatedImageUrl) return '';
+    const url = ill?.generatedImageUrl ? resolveImageUrl(ill.generatedImageUrl) : '';
+    if (!url) return '';
     return `
       <div style="margin: 24px 0; text-align: center;">
-        <img src="${withBasePath(ill.generatedImageUrl)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${escapeHtml(ill.sceneDescription)}" />
+        <img src="${escapeHtml(url)}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${escapeHtml(ill.sceneDescription)}" />
         <p style="font-size: 12px; color: #888888; margin-top: 8px; font-family: ${currentTheme.fontFamily};">${escapeHtml(ill.sceneDescription)}</p>
       </div>
     `;
