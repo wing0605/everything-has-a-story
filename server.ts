@@ -23,6 +23,7 @@ import {
   callUnifiedLLM,
   streamUnifiedLLM,
   generateImageUnified,
+  detectProviderModels,
   extractJsonFromText,
   formatApiError,
   DEFAULT_GEMINI_TEXT_MODEL,
@@ -136,6 +137,33 @@ app.post('/api/search/test', async (req: Request, res: Response) => {
     return res.status(400).json({
       success: false,
       error: err?.message || '搜索引擎连通测试失败',
+    });
+  }
+});
+
+app.post('/api/config/models', async (req: Request, res: Response) => {
+  const { baseUrl, apiKey, provider, timeoutMs } = req.body as {
+    baseUrl?: string;
+    apiKey?: string;
+    provider?: 'universal' | 'gemini';
+    timeoutMs?: number;
+  };
+  try {
+    const discovered = await detectProviderModels({
+      baseUrl,
+      apiKey,
+      provider,
+      timeoutMs,
+    });
+    return res.json({
+      success: true,
+      ...discovered,
+    });
+  } catch (error: any) {
+    const formatted = formatApiError(error);
+    return res.status(formatted.status === 500 ? 400 : formatted.status).json({
+      success: false,
+      error: error?.message || formatted.message || '自动检测模型列表失败',
     });
   }
 });
@@ -1290,8 +1318,7 @@ export async function startServer(options: StartServerOptions = {}) {
   const host = options.host ?? process.env.HOST ?? (packaged ? '127.0.0.1' : '0.0.0.0');
   const autoPort = options.autoPort ?? (packaged || process.env.AUTO_PORT === '1');
   const shouldOpenBrowser =
-    options.openBrowser ??
-    (!isElectronRuntime() && (isPkgRuntime() || process.env.OPEN_BROWSER === '1'));
+    options.openBrowser ?? (!isElectronRuntime() && process.env.OPEN_BROWSER === '1');
 
   if (!routesFinalized) {
     routesFinalized = true;

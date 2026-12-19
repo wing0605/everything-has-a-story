@@ -248,5 +248,10 @@ export interface GitSyncStatus {
   dirtyCount: number;
   userName: string;
   userEmail: string;
+  hasSavedToken?: boolean;
+  maskedToken?: string;
+  tokenUsername?: string;
+  envFilePath?: string;
 }
+
 

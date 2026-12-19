@@ -28,9 +28,6 @@ win:
     - target: nsis
       arch:
         - x64
-    - target: portable
-      arch:
-        - x64
 
 nsis:
   oneClick: false
@@ -44,5 +41,3 @@ nsis:
   installerHeaderIcon: electron/icons/icon.ico
   artifactName: 万物皆可故事-桌面安装版-${version}-x64.exe
 
-portable:
-  artifactName: 万物皆可故事-桌面便携版-${version}-x64.exe

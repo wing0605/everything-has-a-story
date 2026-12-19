@@ -17,11 +17,27 @@ function isSafeExternalUrl(rawUrl) {
 }
 
 function getDesktopDataRoot() {
-  // Portable Electron .exe stores data next to the executable; installed app uses standard userData
+  // Portable Electron .exe stores .env and .local-data right next to the .exe
   if (process.env.PORTABLE_EXECUTABLE_DIR) {
     return process.env.PORTABLE_EXECUTABLE_DIR;
   }
   return app.getPath('userData');
+}
+
+// In portable mode, keep Chromium localStorage & profile inside .local-data/desktop-profile
+// right beside the .exe so moving the folder carries 100% of settings, drafts, and .env
+if (process.env.PORTABLE_EXECUTABLE_DIR) {
+  try {
+    const portableProfileDir = path.join(
+      process.env.PORTABLE_EXECUTABLE_DIR,
+      '.local-data',
+      'desktop-profile'
+    );
+    fs.mkdirSync(portableProfileDir, { recursive: true });
+    app.setPath('userData', portableProfileDir);
+  } catch (err) {
+    console.warn('[electron] Could not redirect portable userData:', err);
+  }
 }
 
 async function bootEmbeddedServer() {
@@ -79,14 +95,6 @@ function setupAppMenu(dataRoot) {
             shell.openPath(dataRoot);
           },
         },
-        {
-          label: '在系统浏览器中打开',
-          click: () => {
-            if (boundUrl && isSafeExternalUrl(boundUrl)) {
-              shell.openExternal(boundUrl);
-            }
-          },
-        },
         { type: 'separator' },
         { role: 'quit', label: '退出' },
       ],
@@ -123,8 +131,8 @@ function setupAppMenu(dataRoot) {
 
 function createMainWindow(url) {
   const localOrigin = new URL(url).origin;
-
   const windowIconPath = path.join(__dirname, 'icons', 'icon.png');
+
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -133,6 +141,7 @@ function createMainWindow(url) {
     title: APP_TITLE,
     icon: fs.existsSync(windowIconPath) ? windowIconPath : undefined,
     backgroundColor: '#fafaf9',
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -144,9 +153,10 @@ function createMainWindow(url) {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
+    mainWindow?.focus();
   });
 
-  // External links (e.g. mp.weixin.qq.com, image sources) open safely in system browser
+  // External outbound links (e.g. mp.weixin.qq.com) open safely when clicked
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
     if (isSafeExternalUrl(targetUrl)) {
       shell.openExternal(targetUrl);

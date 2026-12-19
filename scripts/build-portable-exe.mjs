@@ -28,30 +28,20 @@ runStep('2/3 打包独立服务端引擎 (esbuild -> dist-server/server.cjs)', p
 
 const outDir = path.resolve(rootDir, 'release', 'portable');
 fs.mkdirSync(outDir, { recursive: true });
-const exeName = '万物皆可故事-绿色便携版.exe';
-const outExePath = path.join(outDir, exeName);
 
-runStep('3/3 封装 Windows 单文件绿色便携版 .exe (@yao-pkg/pkg)', npxCmd, [
+runStep('3/3 打包 Windows 独立窗口单文件便携版 .exe (Electron Portable)', npxCmd, [
   '--yes',
-  '@yao-pkg/pkg@5.16.1',
-  'dist-server/server.cjs',
+  'electron-builder@25.1.8',
   '--config',
-  'pkg.config.json',
-  '--targets',
-  'node20-win-x64',
-  '--compress',
-  'GZip',
-  '--output',
-  outExePath,
+  'electron-builder-portable.yml',
+  '--win',
+  'portable',
+  '--x64',
+  '--publish',
+  'never',
 ]);
 
-// Copy custom icon alongside portable bundle (keep pkg binary untouched so snapshot offsets stay valid)
-const iconPath = path.resolve(rootDir, 'electron', 'icons', 'icon.ico');
-if (fs.existsSync(iconPath)) {
-  fs.copyFileSync(iconPath, path.join(outDir, 'app-icon.ico'));
-}
-
-// Copy .env.example and write quick-start instructions next to the executable
+// Copy .env.example and write quick-start instructions next to the portable executable
 const envExampleSrc = path.resolve(rootDir, '.env.example');
 if (fs.existsSync(envExampleSrc)) {
   fs.copyFileSync(envExampleSrc, path.join(outDir, '.env.example'));
@@ -60,17 +50,16 @@ if (fs.existsSync(envExampleSrc)) {
 fs.writeFileSync(
   path.join(outDir, '使用说明.txt'),
   [
-    '万物皆可故事 · 公众号全流程创作工作台（Windows 绿色便携版）',
+    '万物皆可故事 · 公众号全流程创作工作台（Windows 独立窗口便携版）',
     '============================================================',
     '',
-    '1. 直接双击「万物皆可故事-绿色便携版.exe」即可启动，程序会自动打开系统默认浏览器。',
-    '2. 运行期间请保持黑色命令行窗口开启；关闭窗口即停止本地服务。',
-    '3. 所有文章草稿、本地账号、离线图片均保存在同级目录的「.local-data」文件夹中，拷贝整个文件夹即可跨电脑迁移。',
-    '4. 如需一键推送微信公众号草稿箱或预设 AI 接口密钥，请将「.env.example」复制改名为「.env」，填入对应参数后保存即可（也可在网页右上角「接口」弹窗中配置 AI Key）。',
-    '5. 若默认 3000 端口被占用，程序会自动递增顺延到可用端口并自动打开对应地址。',
+    '1. 免安装：直接双击「万物皆可故事-绿色便携版.exe」即可打开独立桌面应用窗口，无需外部浏览器、无黑色命令行窗口。',
+    '2. 全便携数据：所有文章草稿、本地账号、离线图片、接口设置与「.env」配置文件（含 Git 临时 Token、公众号凭证等）均保存在 .exe 同级目录与「.local-data」文件夹中，拷贝整个文件夹即可跨电脑迁移。',
+    '3. 如需在应用内打开数据目录或 .env 所在目录，按一下键盘 Alt 键即可呼出顶部「文件」菜单。',
+    '4. 端口自动避让：若本地 3000 端口被占用，内置服务会自动切换至空闲端口，无需手工干预。',
     '',
   ].join('\r\n'),
   'utf-8'
 );
 
-console.log(`\n✅ 绿色便携版打包完成：${outExePath}`);
+console.log(`\n✅ 独立窗口绿色便携版打包完成：${path.join(outDir, '万物皆可故事-绿色便携版.exe')}`);

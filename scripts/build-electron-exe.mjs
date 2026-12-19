@@ -24,15 +24,16 @@ runStep('1/3 构建前端静态资源 (vite build)', npmCmd, ['run', 'build']);
 runStep('2/3 打包独立服务端引擎 (esbuild -> dist-server/server.cjs)', process.execPath, [
   'scripts/build-server-bundle.mjs',
 ]);
-runStep('3/3 打包 Windows Electron 安装版 + 桌面便携版 .exe', npxCmd, [
+runStep('3/3 打包 Windows Electron 桌面安装版 .exe (NSIS)', npxCmd, [
   '--yes',
   'electron-builder@25.1.8',
   '--config',
   'electron-builder.yml',
   '--win',
+  'nsis',
   '--x64',
   '--publish',
   'never',
 ]);
 
-console.log(`\n✅ Electron 桌面客户端打包完成，产物位于：${path.resolve(rootDir, 'release', 'electron')}`);
+console.log(`\n✅ Electron 桌面安装版打包完成，产物位于：${path.resolve(rootDir, 'release', 'electron')}`);

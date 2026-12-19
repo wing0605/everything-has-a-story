@@ -20,11 +20,320 @@ export interface UniversalApiConfig {
   universalTemperature?: number;
 }
 
+export interface DiscoveredModel {
+  id: string;
+  label: string;
+  category: 'text' | 'image' | 'other';
+  ownedBy?: string;
+}
+
+export interface ModelDiscoveryResult {
+  detectedProvider: 'universal' | 'gemini';
+  normalizedBaseUrl: string;
+  providerHint: string;
+  totalCount: number;
+  textModels: DiscoveredModel[];
+  imageModels: DiscoveredModel[];
+  models: DiscoveredModel[];
+}
+
 export const DEFAULT_GEMINI_TEXT_MODEL =
   process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash';
 
 export const DEFAULT_GEMINI_IMAGE_MODEL =
   process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image-preview';
+
+const ALLOWED_LOCAL_LLM_PORTS = new Set(['11434', '11435', '1234', '8000', '8080', '8888', '3001', '5000']);
+
+export function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/images\/generations$/i, '')
+    .replace(/\/models$/i, '')
+    .replace(/\/+$/, '');
+}
+
+export function assertSafeApiEndpointUrl(rawUrl: string): URL {
+  const clean = normalizeApiBaseUrl(rawUrl);
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error('接口地址格式无效，请输入完整的 http:// 或 https:// 地址（例如 https://api.deepseek.com/v1）');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('仅支持 http:// 或 https:// 协议的接口地址');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isMetadataHost =
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata.goog' ||
+    host.endsWith('.internal');
+  if (isMetadataHost) {
+    throw new Error('出于安全限制，不允许访问云元数据或内部保留地址');
+  }
+
+  const allowLocalAll = process.env.ALLOW_LOCAL_API_ENDPOINT === 'true';
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  const isPrivateNet =
+    host === '0.0.0.0' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('169.254.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+    host.endsWith('.local');
+
+  if (isLoopback) {
+    const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+    if (!allowLocalAll && !ALLOWED_LOCAL_LLM_PORTS.has(port)) {
+      throw new Error(
+        `本机接口仅默认放行常见本地模型端口（如 Ollama 11434、LM Studio 1234）；如需连接其他本机端口请在 .env 设置 ALLOW_LOCAL_API_ENDPOINT=true`
+      );
+    }
+    return parsed;
+  }
+
+  if (isPrivateNet && !allowLocalAll) {
+    throw new Error('出于安全限制，如需连接局域网私有 AI 网关请在 .env 设置 ALLOW_LOCAL_API_ENDPOINT=true');
+  }
+
+  return parsed;
+}
+
+export function inferEffectiveProvider(cfg: UniversalApiConfig): 'universal' | 'gemini' {
+  const cleanBase = normalizeApiBaseUrl(cfg.baseUrl || '');
+  const lowerBase = cleanBase.toLowerCase();
+  const key = (cfg.apiKey || '').trim();
+
+  // Official Gemini OpenAI-compatible path works directly as universal OpenAI protocol
+  if (lowerBase.includes('generativelanguage.googleapis.com') && lowerBase.includes('/openai')) {
+    return 'universal';
+  }
+  if (lowerBase.includes('generativelanguage.googleapis.com')) {
+    return 'gemini';
+  }
+  if (cfg.provider === 'gemini') {
+    return 'gemini';
+  }
+  if (!cleanBase && key.startsWith('AIza')) {
+    return 'gemini';
+  }
+  return 'universal';
+}
+
+export function classifyDiscoveredModel(modelId: string, supportedMethods?: string[]): 'text' | 'image' | 'other' {
+  const id = modelId.toLowerCase();
+  if (
+    /(embedding|embed-|bge-|rerank|whisper|tts-|speech|audio-preview|transcribe|moderation|omni-moderation|realtime|sora|veo|lyria|aqa|text-similarity|davinci-002|babbage-002)/i.test(
+      id
+    )
+  ) {
+    return 'other';
+  }
+  if (
+    /(dall-e|gpt-image|flux|kolors|stable-diffusion|sdxl|sd3|imagen|cogview|wanx|recraft|ideogram|midjourney|qwen-image|janus|playground-v|kandinsky|pixart|hunyuan-image|image-preview|image-generation|-image$)/i.test(
+      id
+    )
+  ) {
+    return 'image';
+  }
+  if (Array.isArray(supportedMethods) && supportedMethods.length > 0) {
+    const canGen = supportedMethods.some((m) => m === 'generateContent' || m === 'streamGenerateContent');
+    if (!canGen) return 'other';
+  }
+  return 'text';
+}
+
+function guessProviderHint(baseUrl: string, provider: 'universal' | 'gemini'): string {
+  const lower = baseUrl.toLowerCase();
+  if (lower.includes('deepseek.com')) return 'DeepSeek';
+  if (lower.includes('siliconflow.')) return '硅基流动 SiliconFlow';
+  if (lower.includes('dashscope.aliyuncs.com')) return '通义千问 DashScope';
+  if (lower.includes('moonshot.')) return 'Kimi (Moonshot)';
+  if (lower.includes('bigmodel.cn')) return '智谱 BigModel';
+  if (lower.includes('volces.com') || lower.includes('ark.cn')) return '火山方舟 Ark';
+  if (lower.includes('openai.com')) return 'OpenAI';
+  if (lower.includes('openrouter.ai')) return 'OpenRouter';
+  if (lower.includes('generativelanguage.googleapis.com') || provider === 'gemini') return 'Google Gemini';
+  if (lower.includes('11434')) return '本地 Ollama';
+  if (lower.includes('1234')) return '本地 LM Studio';
+  if (lower.includes('groq.com')) return 'Groq';
+  if (lower.includes('x.ai')) return 'xAI';
+  try {
+    return new URL(baseUrl).hostname;
+  } catch {
+    return 'OpenAI 兼容接口';
+  }
+}
+
+export async function detectProviderModels(opts: {
+  baseUrl?: string;
+  apiKey?: string;
+  provider?: 'universal' | 'gemini';
+  timeoutMs?: number;
+}): Promise<ModelDiscoveryResult> {
+  const effectiveProvider = inferEffectiveProvider({
+    provider: opts.provider,
+    baseUrl: opts.baseUrl,
+    apiKey: opts.apiKey,
+  });
+
+  const timeoutMs = Math.min(Math.max(Number(opts.timeoutMs) || 12000, 3000), 30000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    if (effectiveProvider === 'gemini') {
+      const apiKey = (opts.apiKey || process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        throw new Error('请先输入 API Key 再自动检测 Gemini 可用模型');
+      }
+      const cleanBase = normalizeApiBaseUrl(opts.baseUrl || '') || 'https://generativelanguage.googleapis.com';
+      assertSafeApiEndpointUrl(cleanBase);
+
+      const endpoint = cleanBase.endsWith('/v1beta')
+        ? `${cleanBase}/models?pageSize=100`
+        : `${cleanBase}/v1beta/models?pageSize=100`;
+
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          'x-goog-api-key': apiKey,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`检测模型失败 (${res.status}): ${errText.slice(0, 180)}`);
+      }
+
+      const data: any = await res.json();
+      const rawList: any[] = Array.isArray(data?.models) ? data.models : [];
+      const seen = new Set<string>();
+      const models: DiscoveredModel[] = [];
+
+      for (const item of rawList) {
+        const rawName = String(item?.name || '').replace(/^models\//, '').trim();
+        if (!rawName || seen.has(rawName)) continue;
+        seen.add(rawName);
+        const category = classifyDiscoveredModel(rawName, item?.supportedGenerationMethods);
+        models.push({
+          id: rawName,
+          label: item?.displayName ? `${rawName} (${item.displayName})` : rawName,
+          category,
+          ownedBy: 'google',
+        });
+      }
+
+      models.sort((a, b) => a.id.localeCompare(b.id));
+      const textModels = models.filter((m) => m.category === 'text');
+      const imageModels = models.filter((m) => m.category === 'image');
+
+      return {
+        detectedProvider: 'gemini',
+        normalizedBaseUrl: cleanBase,
+        providerHint: guessProviderHint(cleanBase, 'gemini'),
+        totalCount: models.length,
+        textModels,
+        imageModels,
+        models,
+      };
+    }
+
+    // Universal OpenAI-compatible `/models` endpoint (works with DeepSeek, Qwen, SiliconFlow, Kimi, GLM, OpenAI, OpenRouter, OneAPI, Ollama, LM Studio, Gemini OpenAI compat)
+    const rawBase = (opts.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '').trim();
+    if (!rawBase) {
+      throw new Error('请先填写接口地址（Base URL），例如 https://api.deepseek.com/v1');
+    }
+    const cleanBase = normalizeApiBaseUrl(rawBase);
+    const parsedUrl = assertSafeApiEndpointUrl(cleanBase);
+    const apiKey = (opts.apiKey || process.env.UNIVERSAL_API_KEY || '').trim();
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (apiKey) {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+    }
+
+    const modelsEndpoint = `${cleanBase}/models`;
+    let res = await fetch(modelsEndpoint, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+
+    let rawItems: any[] = [];
+    if (res.ok) {
+      const payload: any = await res.json();
+      if (Array.isArray(payload?.data)) {
+        rawItems = payload.data;
+      } else if (Array.isArray(payload?.models)) {
+        rawItems = payload.models;
+      } else if (Array.isArray(payload)) {
+        rawItems = payload;
+      }
+    } else if (res.status === 404 && (parsedUrl.port === '11434' || cleanBase.includes('11434'))) {
+      // Fallback for native Ollama /api/tags endpoint
+      const ollamaRes = await fetch(`${parsedUrl.origin}/api/tags`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!ollamaRes.ok) {
+        const errText = await res.text();
+        throw new Error(`检测模型失败 (${res.status}): ${errText.slice(0, 180)}`);
+      }
+      const ollamaData: any = await ollamaRes.json();
+      rawItems = Array.isArray(ollamaData?.models) ? ollamaData.models : [];
+    } else {
+      const errText = await res.text();
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('API Key 无效或无权限拉取模型列表（401/403），请核对密钥是否正确');
+      }
+      throw new Error(`服务商模型列表接口返回 ${res.status}：${errText.slice(0, 180)}`);
+    }
+
+    const seen = new Set<string>();
+    const models: DiscoveredModel[] = [];
+    for (const item of rawItems) {
+      const id = String(typeof item === 'string' ? item : item?.id || item?.name || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const ownedBy = typeof item?.owned_by === 'string' ? item.owned_by : undefined;
+      models.push({
+        id,
+        label: id,
+        category: classifyDiscoveredModel(id),
+        ownedBy,
+      });
+    }
+
+    models.sort((a, b) => a.id.localeCompare(b.id));
+    const textModels = models.filter((m) => m.category === 'text');
+    const imageModels = models.filter((m) => m.category === 'image');
+
+    return {
+      detectedProvider: 'universal',
+      normalizedBaseUrl: cleanBase,
+      providerHint: guessProviderHint(cleanBase, 'universal'),
+      totalCount: models.length,
+      textModels,
+      imageModels,
+      models,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function getGeminiClient(apiKey: string, customBaseUrl?: string) {
   const httpOptions: Record<string, any> = {
@@ -32,7 +341,7 @@ function getGeminiClient(apiKey: string, customBaseUrl?: string) {
       'User-Agent': 'everything-has-a-story',
     },
   };
-  const cleanBase = (customBaseUrl || '').trim().replace(/\/$/, '');
+  const cleanBase = normalizeApiBaseUrl(customBaseUrl || '');
   if (cleanBase && /^https?:\/\//i.test(cleanBase) && !cleanBase.includes('openai.com')) {
     httpOptions.baseUrl = cleanBase;
   }
@@ -135,7 +444,7 @@ export async function callUnifiedLLM(opts: {
   apiConfig?: UniversalApiConfig;
 }): Promise<{ text: string; webSources: { title: string; url: string }[]; searchProviderLabel?: string }> {
   const cfg = opts.apiConfig || {};
-  const provider = cfg.provider === 'gemini' ? 'gemini' : 'universal';
+  const provider = inferEffectiveProvider(cfg);
 
   // Decoupled, model-agnostic web search (works with DeepSeek / Qwen / Ollama / OpenAI / Gemini)
   let searchContext = '';
@@ -168,10 +477,11 @@ export async function callUnifiedLLM(opts: {
   }
 
   if (provider === 'universal') {
-    const baseUrl = (cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '').trim().replace(/\/$/, '');
+    const baseUrl = normalizeApiBaseUrl(cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '');
     if (!baseUrl) {
       throw new Error('开放接口 Base URL 未配置，请点击右上角「接口」选择预设或填写接口地址。');
     }
+    assertSafeApiEndpointUrl(baseUrl);
 
     const model = (cfg.textModel || process.env.UNIVERSAL_API_MODEL || 'deepseek-chat').trim();
     const apiKey = (cfg.apiKey || process.env.UNIVERSAL_API_KEY || '').trim();
@@ -256,13 +566,14 @@ export async function streamUnifiedLLM(opts: {
   onChunk: (delta: string) => void;
 }): Promise<string> {
   const cfg = opts.apiConfig || {};
-  const provider = cfg.provider === 'gemini' ? 'gemini' : 'universal';
+  const provider = inferEffectiveProvider(cfg);
 
   if (provider === 'universal') {
-    const baseUrl = (cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '').trim().replace(/\/$/, '');
+    const baseUrl = normalizeApiBaseUrl(cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '');
     if (!baseUrl) {
       throw new Error('开放接口 Base URL 未配置，请点击右上角「接口」填写接口地址与 API Key。');
     }
+    assertSafeApiEndpointUrl(baseUrl);
 
     const model = (cfg.textModel || process.env.UNIVERSAL_API_MODEL || 'deepseek-chat').trim();
     const apiKey = (cfg.apiKey || process.env.UNIVERSAL_API_KEY || '').trim();
@@ -370,24 +681,30 @@ export async function generateImageUnified(opts: {
   apiConfig?: UniversalApiConfig;
 }): Promise<string> {
   const cfg = opts.apiConfig || {};
-  const provider = cfg.provider === 'gemini' ? 'gemini' : 'universal';
+  const provider = inferEffectiveProvider(cfg);
   const validRatio = ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(opts.aspectRatio || '')
     ? opts.aspectRatio!
     : '16:9';
   const finalPrompt = opts.promptEn || opts.promptZh || 'A peaceful cinematic documentary scene';
 
-  const customImageEndpoint = (cfg.imageEndpoint || process.env.UNIVERSAL_IMAGE_ENDPOINT || '').trim();
-  const baseUrl = (cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '').trim().replace(/\/$/, '');
+  const rawCustomImageEndpoint = (cfg.imageEndpoint || process.env.UNIVERSAL_IMAGE_ENDPOINT || '').trim().replace(/\/+$/, '');
+  const baseUrl = normalizeApiBaseUrl(cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '');
 
-  // OpenAI-compatible image endpoint (either explicitly set, or derived from OpenAI-compatible baseUrl)
-  if (customImageEndpoint || provider === 'universal') {
-    const endpoint =
-      customImageEndpoint ||
-      (baseUrl ? `${baseUrl.replace(/\/chat\/completions$/, '')}/images/generations` : '');
+  // OpenAI-compatible image endpoint (accepts either a Base URL or full /images/generations endpoint)
+  if (rawCustomImageEndpoint || provider === 'universal') {
+    let endpoint = '';
+    if (rawCustomImageEndpoint) {
+      endpoint = /\/images\/generations$/i.test(rawCustomImageEndpoint)
+        ? rawCustomImageEndpoint
+        : `${normalizeApiBaseUrl(rawCustomImageEndpoint)}/images/generations`;
+    } else if (baseUrl) {
+      endpoint = `${baseUrl}/images/generations`;
+    }
 
     if (!endpoint) {
       throw new Error('请在右上角「接口」中填写开放生图接口地址（如 OpenAI / 硅基流动 / OneAPI 的 /images/generations）或切换至 Gemini 接口。');
     }
+    assertSafeApiEndpointUrl(endpoint);
 
     const apiKey = (cfg.imageApiKey || cfg.apiKey || process.env.UNIVERSAL_API_KEY || '').trim();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };

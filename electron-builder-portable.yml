@@ -1,0 +1,33 @@
+appId: com.everythinghasastory.workbench.portable
+productName: 万物皆可故事
+electronVersion: 33.2.1
+asar: false
+compression: normal
+publish: null
+
+directories:
+  output: release/portable
+
+extraMetadata:
+  name: everything-has-a-story-portable
+  version: 1.0.0
+  description: 万物皆可故事 · 公众号全流程创作工作台（独立窗口便携版）
+  author: Everything Has A Story
+  main: electron/main.cjs
+
+files:
+  - dist/**/*
+  - dist-server/**/*
+  - electron/**/*
+  - src/assets/**/*
+  - "!node_modules/**/*"
+
+win:
+  icon: electron/icons/icon.ico
+  target:
+    - target: portable
+      arch:
+        - x64
+
+portable:
+  artifactName: 万物皆可故事-绿色便携版.exe

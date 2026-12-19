@@ -3,7 +3,25 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 
-import { extractJsonFromText } from '../server/services/llm.js';
+import fs from 'node:fs';
+import {
+  extractJsonFromText,
+  normalizeApiBaseUrl,
+  classifyDiscoveredModel,
+  inferEffectiveProvider,
+  assertSafeApiEndpointUrl,
+} from '../server/services/llm.js';
+import {
+  upsertLocalEnvVars,
+  readLocalEnvVar,
+  maskSecretValue,
+  sanitizeEnvValue,
+} from '../server/services/envFile.js';
+import {
+  stripCredentialsFromGitUrl,
+  buildGitAuthEnv,
+  redactGitOutput,
+} from '../server/services/gitSync.js';
 import { mergeStoryListsServer } from '../server/services/localDb.js';
 import { getModeGuidelines, formatPersonaPrompt } from '../server/prompts/styleModes.js';
 import {
@@ -355,6 +373,90 @@ test('webSearch parses Bing RSS, sanitizes URLs, blocks unsafe search endpoints,
   assert.equal(resolveSearchProvider({ searchProvider: 'searxng' }), 'searxng');
   assert.equal(resolveSearchProvider({ searchProvider: 'none' }), 'none');
 });
+
+test('universal API helpers normalize URLs, classify discovered models, infer providers, and guard unsafe endpoints', () => {
+  assert.equal(normalizeApiBaseUrl('https://api.deepseek.com/v1/chat/completions/'), 'https://api.deepseek.com/v1');
+  assert.equal(normalizeApiBaseUrl('https://api.openai.com/v1/models'), 'https://api.openai.com/v1');
+  assert.equal(normalizeApiBaseUrl('https://api.siliconflow.cn/v1/images/generations'), 'https://api.siliconflow.cn/v1');
+
+  assert.equal(classifyDiscoveredModel('deepseek-chat'), 'text');
+  assert.equal(classifyDiscoveredModel('Kwai-Kolors/Kolors'), 'image');
+  assert.equal(classifyDiscoveredModel('dall-e-3'), 'image');
+  assert.equal(classifyDiscoveredModel('text-embedding-3-small'), 'other');
+  assert.equal(classifyDiscoveredModel('whisper-1'), 'other');
+
+  assert.equal(
+    inferEffectiveProvider({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' }),
+    'universal'
+  );
+  assert.equal(
+    inferEffectiveProvider({ baseUrl: 'https://generativelanguage.googleapis.com' }),
+    'gemini'
+  );
+  assert.equal(inferEffectiveProvider({ baseUrl: 'https://api.deepseek.com/v1' }), 'universal');
+
+  assert.doesNotThrow(() => assertSafeApiEndpointUrl('https://api.deepseek.com/v1'));
+  assert.doesNotThrow(() => assertSafeApiEndpointUrl('http://localhost:11434/v1'));
+  assert.throws(() => assertSafeApiEndpointUrl('http://169.254.169.254/latest/meta-data'));
+  assert.throws(() => assertSafeApiEndpointUrl('http://127.0.0.1:22'));
+  assert.throws(() => assertSafeApiEndpointUrl('http://192.168.1.10/v1'));
+});
+
+test('local .env helper safely upserts, reads, clears, and masks temporary tokens without corrupting comments', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'story-env-test-'));
+  const tmpEnv = path.join(tmpDir, '.env');
+  const prevTok = process.env.GIT_SYNC_TOKEN;
+  try {
+    await fs.promises.writeFile(tmpEnv, '# Keep this comment\nPORT=3000\n', 'utf-8');
+    await upsertLocalEnvVars({ GIT_SYNC_TOKEN: 'ghp_TestToken1234567890\r\nEVIL=1' }, tmpEnv);
+
+    const raw = await fs.promises.readFile(tmpEnv, 'utf-8');
+    assert.ok(raw.includes('# Keep this comment'), 'comments must be preserved');
+    assert.ok(raw.includes('PORT=3000'), 'existing vars must be preserved');
+    assert.ok(!raw.includes('\nEVIL=1'), 'newlines must be stripped to prevent env injection');
+
+    const loaded = readLocalEnvVar('GIT_SYNC_TOKEN', tmpEnv);
+    assert.equal(loaded, 'ghp_TestToken1234567890EVIL=1');
+    assert.equal(maskSecretValue('ghp_1234567890abcd'), 'ghp_••••••abcd');
+    assert.equal(sanitizeEnvValue('  abc\ndef  '), 'abcdef');
+
+    await upsertLocalEnvVars({ GIT_SYNC_TOKEN: null }, tmpEnv);
+    assert.equal(readLocalEnvVar('GIT_SYNC_TOKEN', tmpEnv), '');
+  } finally {
+    if (prevTok === undefined) delete process.env.GIT_SYNC_TOKEN;
+    else process.env.GIT_SYNC_TOKEN = prevTok;
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Git temporary token auth strips URL credentials, scopes extraheader to origin, and redacts secrets from logs', () => {
+  assert.equal(
+    stripCredentialsFromGitUrl('https://user:ghp_secret123@github.com/owner/repo.git'),
+    'https://github.com/owner/repo.git'
+  );
+  assert.equal(
+    stripCredentialsFromGitUrl('git@github.com:owner/repo.git'),
+    'git@github.com:owner/repo.git'
+  );
+
+  const { envPatch, secretsToRedact } = buildGitAuthEnv({
+    remoteUrl: 'https://github.com/owner/repo.git',
+    token: 'ghp_SuperSecretToken999',
+  });
+  assert.equal(envPatch.GIT_CONFIG_COUNT, '2');
+  assert.equal(envPatch.GIT_CONFIG_KEY_0, 'credential.helper');
+  assert.equal(envPatch.GIT_CONFIG_KEY_1, 'http.https://github.com/.extraheader');
+  assert.ok(envPatch.GIT_CONFIG_VALUE_1.startsWith('AUTHORIZATION: basic '));
+  assert.ok(secretsToRedact.includes('ghp_SuperSecretToken999'));
+
+  const redacted = redactGitOutput(
+    'fatal: auth failed for https://u:ghp_SuperSecretToken999@github.com/a/b with token ghp_SuperSecretToken999',
+    secretsToRedact
+  );
+  assert.ok(!redacted.includes('ghp_SuperSecretToken999'));
+  assert.ok(redacted.includes('***'));
+});
+
 
 
 

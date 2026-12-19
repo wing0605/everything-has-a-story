@@ -54,27 +54,30 @@ jobs:
           npm run build
           npm run build:server
 
-      - name: Build Portable Single-File .exe (@yao-pkg/pkg)
+      - name: Build Portable Standalone-Window .exe (Electron Portable)
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
         run: npm run build:exe:portable
 
-      - name: Build Electron Desktop .exe (NSIS Installer + Portable)
+      - name: Build Electron Desktop Installer .exe (NSIS)
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
         run: npm run build:exe:electron
 
-      - name: Upload Portable .exe Artifact
+      - name: Upload Portable Standalone-Window .exe Artifact
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
         uses: actions/upload-artifact@v4
         with:
           name: windows-portable-exe
-          path: release/portable/**
+          path: |
+            release/portable/*.exe
+            release/portable/.env.example
+            release/portable/使用说明.txt
           if-no-files-found: error
 
-      - name: Upload Electron Desktop .exe Artifacts
+      - name: Upload Electron Desktop Installer .exe Artifact
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
         uses: actions/upload-artifact@v4
         with:
-          name: windows-electron-desktop-exe
+          name: windows-electron-installer-exe
           path: |
             release/electron/*.exe
             !release/electron/__uninstaller*.exe
