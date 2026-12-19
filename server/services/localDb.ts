@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Request, Response, CookieOptions } from 'express';
 import type { StyleMode } from '../prompts/styleModes.js';
+import { getLocalDataDir } from './runtimePaths.js';
 
 export interface LocalAccountRecord {
   id: string;
@@ -28,8 +29,7 @@ interface SessionEntry {
   createdAtMs: number;
 }
 
-const ROOT_DIR = path.resolve(process.cwd());
-export const LOCAL_DATA_DIR = path.resolve(ROOT_DIR, '.local-data');
+export const LOCAL_DATA_DIR = getLocalDataDir();
 export const LOCAL_IMAGES_DIR = path.resolve(LOCAL_DATA_DIR, 'images');
 const LOCAL_DB_PATH = path.resolve(LOCAL_DATA_DIR, 'workbench-db.json');
 const LOCAL_SESSIONS_PATH = path.resolve(LOCAL_DATA_DIR, 'sessions.json');

@@ -54,12 +54,18 @@ export const Header: React.FC<{
   return (
     <header className="sticky top-0 z-40 bg-stone-50/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200/80 dark:border-stone-800/80 px-4 lg:px-6 py-2.5 transition-colors shrink-0">
       <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
-        {/* Zone 1: Single wordmark */}
+        {/* Zone 1: Brand icon + wordmark */}
         <button
           onClick={() => setActiveStep(1)}
-          className="text-base lg:text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100 font-editorial-serif whitespace-nowrap shrink-0 hover:text-amber-700 transition-colors"
+          className="flex items-center gap-2 text-base lg:text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100 font-editorial-serif whitespace-nowrap shrink-0 hover:text-amber-700 transition-colors"
         >
-          万物皆可故事
+          <img
+            src="/app-icon.png"
+            alt="万物皆可故事图标"
+            className="w-7 h-7 rounded-lg shadow-2xs shrink-0"
+            referrerPolicy="no-referrer"
+          />
+          <span>万物皆可故事</span>
         </button>
 
         {/* Zone 2: 5 concise single-line pipeline links */}

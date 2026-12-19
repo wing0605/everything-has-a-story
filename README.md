@@ -15,7 +15,8 @@
    - AI 规划封面与插图（支持自定义增删画幅），支持开放生图接口与本地上传自动落盘（`.local-data/images/`，避免撑爆浏览器缓存）。
    - 内置 **2.35:1 头条封面安全区参考线（含底部标题遮挡模拟）**，一键裁切导出 `900×383` 头条封面与 `500×500` 次条方图。
 6. **模块 04 · 微信所见即所得排版**：
-   - 手机预览与导出 HTML 100% 一致，支持 3 套主题、Markdown 表格、代码块、斜体、删除线、**外链自动转微信脚注**、以及正文 `[插图1]` 占位符或段落选择器。
+   - 手机预览与导出 HTML 100% 一致，内置 **6 种结构版式（书卷长文 / 杂志编号专栏 / 卡片模块化干货 / 报刊社论双线 / 手账拍立得 / 极客技术文档）× 8 款配色主题 × 4 种配图相框 + 6 套一键大师预设**。
+   - 支持 Markdown 表格、macOS 三点代码窗、斜体、删除线、**外链自动转微信脚注**、以及正文 `[插图1]` 占位符或段落选择器。
 7. **模块 05 · 发布体检、草稿箱直推与 Git 命令行同步**：
    - 零延迟本地 **违禁词/广告法极限词扫描** + 微信后台字数硬红线校验（标题 32 字 / 作者 16 字 / 摘要 120 字 / 正文 2 万字）。
    - AI 生成备选标题、120 字摘要、**微信搜一搜 SEO 核心词**与**底部话题标签**。
@@ -27,20 +28,24 @@
 # 1. 安装依赖
 npm install
 
-# 2. 启动开发服务器（默认 http://localhost:3001）
+# 2. 启动开发服务器（默认 http://localhost:3000）
 npm run dev
 ```
 
-启动后打开 `http://localhost:3001`，点击右上角 **「接口」** 选择任意开放模型平台并填入你的 API Key 即可开始创作（无需配置 `.env`）。
+启动后打开 `http://localhost:3000`，点击右上角 **「接口」** 选择任意开放模型平台并填入你的 API Key 即可开始创作（无需配置 `.env`）。
 
 ## 常用脚本
 
 - `npm run dev`：启动本地前后端一体化开发服务
 - `npm run start`：启动生产服务（需先执行 `npm run build` 并设置 `NODE_ENV=production`）
 - `npm run build`：构建前端生产产物到 `dist/`
+- `npm run build:server`：使用 esbuild 打包独立 Node 服务端到 `dist-server/server.cjs`
+- `npm run build:exe:portable`：打包 Windows 单文件绿色便携版 `.exe`（自动打开浏览器）
+- `npm run build:exe:electron`：打包 Windows Electron 独立桌面软件（安装版 + 桌面便携版 `.exe`）
+- `npm run build:exe:all`：一次性打包上述全部 Windows `.exe` 版本
 - `npm run lint`：运行 TypeScript 类型检查
 - `npm test`：运行核心单元测试
 
-## 云端服务器部署
+## 云端部署与 Windows `.exe` 打包
 
-支持 **Docker Compose 一键部署**、**Node.js + PM2 裸机部署** 以及 **Nginx + HTTPS（含 SSE 流式防缓冲）**，详细步骤请查看：[DEPLOY.md](./DEPLOY.md)。
+支持 **Windows 绿色便携版 / Electron 桌面版打包（本机一键或 GitHub Actions 自动构建）**、**Docker Compose 一键部署**、**Node.js + PM2 裸机部署** 以及 **Nginx + HTTPS**，详细步骤请查看：[DEPLOY.md](./DEPLOY.md)。

@@ -3,6 +3,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import type { Express, Request, Response } from 'express';
 import { LOCAL_IMAGES_DIR } from './localDb.js';
+import { getEnvFilePath, getBundledAssetsDir } from './runtimePaths.js';
 
 interface CachedToken {
   token: string;
@@ -126,8 +127,8 @@ export function extractWhitelistIpFromError(message: string): string | null {
 }
 
 function loadWeChatCredentialsFromServerEnv(): { appId: string; appSecret: string } {
-  // Reload local .env if it exists so self-hosted users can edit .env without restarting
-  const envPath = path.resolve(process.cwd(), '.env');
+  // Reload local .env if it exists so self-hosted / desktop users can edit .env without restarting
+  const envPath = getEnvFilePath();
   let fileAppId = '';
   let fileAppSecret = '';
   try {
@@ -260,10 +261,10 @@ async function resolveImageToBuffer(
 
   // 3. Static asset under /src/assets/
   if (src.startsWith('/src/assets/')) {
-    const rel = src.replace(/^\/+/, '');
-    const fullPath = path.resolve(process.cwd(), rel);
-    const allowedBase = path.resolve(process.cwd(), 'src', 'assets') + path.sep;
-    if (fullPath.startsWith(allowedBase) && fs.existsSync(fullPath)) {
+    const baseName = path.basename(src);
+    const allowedBase = getBundledAssetsDir();
+    const fullPath = path.resolve(allowedBase, baseName);
+    if (fullPath.startsWith(allowedBase + path.sep) && fs.existsSync(fullPath)) {
       const buffer = await fs.promises.readFile(fullPath);
       const ext = path.extname(fullPath).replace('.', '').toLowerCase() || 'jpg';
       const mime = ext === 'png' ? 'image/png' : 'image/jpeg';

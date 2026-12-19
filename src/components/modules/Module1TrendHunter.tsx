@@ -41,6 +41,19 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [isFetchingHot, setIsFetchingHot] = useState<boolean>(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [lastSearchSource, setLastSearchSource] = useState<string | null>(null);
+
+  const searchProviderNameMap: Record<string, string> = {
+    builtin: '内置免费搜索',
+    bocha: '博查 AI 搜索',
+    tavily: 'Tavily 搜索',
+    serper: 'Serper 搜索',
+    searxng: 'SearXNG 自托管',
+    custom: '自定义搜索',
+    none: '已关闭联网',
+  };
+  const currentSearchLabel =
+    searchProviderNameMap[apiConfig.searchProvider || 'builtin'] || '内置免费搜索';
 
   const [isAdapting, setIsAdapting] = useState<boolean>(false);
   const [adaptError, setAdaptError] = useState<string | null>(null);
@@ -122,7 +135,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
     }
   };
 
-  const handleSearchTrends = async () => {
+  const handleSearchTrends = async (directSearchOnly = false) => {
     setIsSearching(true);
     setSearchError(null);
     try {
@@ -133,6 +146,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
           category,
           keyword,
           styleMode: currentMode,
+          directSearchOnly,
           apiConfig,
         }),
       });
@@ -140,6 +154,11 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
       if (data.success && Array.isArray(data.trends) && data.trends.length > 0) {
         setTrends(data.trends);
         setSelectedTrend(data.trends[0]);
+        setLastSearchSource(
+          data.searchProviderLabel
+            ? `${data.searchProviderLabel}${data.mode === 'direct-web-search' ? '（免 AI 消耗直出）' : ' + AI 提炼'}`
+            : null
+        );
       } else {
         setSearchError(data.error || '未检索到更多相关热点，已保留当前精选列表');
       }
@@ -298,9 +317,19 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
               {/* Compact Search Bar */}
               <div className="space-y-2.5 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                    实时热点与事件素材库
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                      实时热点与事件素材库
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenApiConfig}
+                      className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-[10px] font-medium text-stone-600 dark:text-stone-300 hover:border-amber-500 transition-colors"
+                      title="点击切换联网搜索引擎（内置免费 / 博查 / Tavily / SearXNG）"
+                    >
+                      引擎：{currentSearchLabel}
+                    </button>
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -310,7 +339,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
                       title="免费拉取今日百度实时热搜（不消耗 AI 额度）"
                     >
                       <Flame className="w-3 h-3" />
-                      <span>{isFetchingHot ? '拉取中...' : '百度今日热搜'}</span>
+                      <span>{isFetchingHot ? '拉取中...' : '百度热搜'}</span>
                     </button>
                     <button
                       type="button"
@@ -341,33 +370,49 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <div className="relative flex-1">
                     <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
                     <input
                       type="text"
                       placeholder={
                         currentMode === 'ai_tutorial'
-                          ? '输入AI关键词 (如: MCP/工作流/Agent)'
+                          ? '输入 AI 关键词 (如: MCP/工作流/Agent)'
                           : currentMode === 'finance'
                           ? '输入理财关键词 (如: 黄金/存款/提前还贷)'
-                          : '输入关键词进行 Google 联网搜索...'
+                          : '输入关键词联网搜索全网资讯...'
                       }
                       value={keyword}
                       onChange={(e) => setKeyword(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleSearchTrends()}
+                      onKeyDown={(e) => e.key === 'Enter' && handleSearchTrends(false)}
                       className="w-full pl-8 pr-3 py-1.5 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
                   </div>
                   <button
-                    onClick={handleSearchTrends}
+                    type="button"
+                    onClick={() => handleSearchTrends(true)}
                     disabled={isSearching}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    title="直接返回搜索引擎的实时资讯，不消耗大模型额度"
+                    className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    纯搜直出
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSearchTrends(false)}
+                    disabled={isSearching}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
                     <RotateCw className={`w-3.5 h-3.5 ${isSearching ? 'animate-spin' : ''}`} />
                     <span>{isSearching ? '检索中...' : '全网检索'}</span>
                   </button>
                 </div>
+
+                {lastSearchSource && (
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    当前素材来源：{lastSearchSource}
+                  </div>
+                )}
               </div>
 
               {searchError && (

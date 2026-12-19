@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#292524"/>
+      <stop offset="100%" stop-color="#141210"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="32" y1="12" x2="32" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="50%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="page" x1="14" y1="36" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="100%" stop-color="#F5E6C8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="#B45309" stroke-opacity="0.45" stroke-width="1.5"/>
+  <!-- Spark above nib -->
+  <path d="M32 8L33.2 11.4L36.5 12.5L33.2 13.6L32 17L30.8 13.6L27.5 12.5L30.8 11.4Z" fill="#FDE68A"/>
+  <!-- Open book pages -->
+  <path d="M12 46C16 42 23 41 32 47C41 41 48 42 52 46L48 34C43 32 37 33 32 38C27 33 21 32 16 34L12 46Z" fill="url(#page)"/>
+  <path d="M13 48.5C18 45.5 24.5 45.5 32 50.5C39.5 45.5 46 45.5 51 48.5" stroke="#D97706" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Fountain pen nib -->
+  <path d="M32 16L40 31L35.5 41H28.5L24 31L32 16Z" fill="url(#gold)"/>
+  <rect x="27" y="40.5" width="10" height="3.2" rx="1.6" fill="#FBBF24" stroke="#1C1917" stroke-width="1"/>
+  <path d="M28.5 44.5H35.5L32 50L28.5 44.5Z" fill="#D97706"/>
+  <line x1="32" y1="16" x2="32" y2="30" stroke="#1C1917" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="32" cy="31.5" r="2.4" fill="#1C1917"/>
+</svg>

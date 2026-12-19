@@ -162,3 +162,41 @@ sudo certbot --nginx -d 你的实际域名
 ### 4. 安全组与防火墙
 - 若使用 Nginx 反向代理：云服务器安全组只需放行 **80 / 443** 端口，无需对外暴露 3001 端口。
 - 若直接 IP 访问：安全组放行 **3001** 端口（注意：非 HTTPS 下部分浏览器会限制富文本一键复制，建议仍绑定域名开启 HTTPS）。
+
+---
+
+## 五、Windows 打包为 `.exe` 可执行客户端（双方案）
+
+项目同时内置 **绿色便携单文件版** 与 **Electron 独立桌面软件版** 两套 Windows 打包方案，均无需目标电脑安装 Node.js：
+
+| 方案 | 产物路径 | 特点 | 数据保存位置 |
+| --- | --- | --- | --- |
+| **方案 1：绿色便携版** (`@yao-pkg/pkg`) | `release/portable/万物皆可故事-绿色便携版.exe` | 约 40–60MB 单文件，双击启动本地服务并自动弹出默认浏览器，支持端口冲突自动顺延 | 与 `.exe` 同级的 `.local-data/` 与 `.env` |
+| **方案 2：Electron 桌面版** (`electron-builder`) | `release/electron/万物皆可故事-桌面安装版-*.exe`<br>`release/electron/万物皆可故事-桌面便携版-*.exe` | 独立原生窗口软件（无命令行黑框），内置「打开数据目录 / 配置目录」菜单，支持桌面快捷方式 | 便携版存放在 `.exe` 同级目录；安装版存放在 `%APPDATA%\万物皆可故事\` |
+
+### 方式 A：在 Windows 本机一键打包（需要本机已安装 Node.js 20+）
+
+```powershell
+# 1. 安装依赖
+npm install
+
+# 2. 单独打包绿色便携版 .exe
+npm run build:exe:portable
+
+# 3. 单独打包 Electron 桌面安装版 + 桌面便携版 .exe
+npm run build:exe:electron
+
+# 4. 或一次性同时打包两套方案
+npm run build:exe:all
+```
+
+### 方式 B：使用 GitHub Actions 云端自动打包（无需本机配环境）
+
+项目已内置 [.github/workflows/build-windows-exe.yml](./.github/workflows/build-windows-exe.yml)：
+1. 将代码推送到你的 GitHub 仓库。
+2. 进入仓库 **Actions → Build Windows Executables (.exe) → Run workflow**，选择 `all`（或仅选 `portable` / `electron`）。
+3. 等待构建完成后，在页面底部 **Artifacts** 区域直接下载：
+   - `windows-portable-exe`（绿色便携单文件版 + 使用说明 + `.env.example`）
+   - `windows-electron-desktop-exe`（Electron 桌面安装版 + 桌面便携版）
+4. 推送形如 `v1.0.0` 的 Git Tag 也会自动触发双版本 Windows `.exe` 构建。
+

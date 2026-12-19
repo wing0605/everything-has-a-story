@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { DEFAULT_API_CONFIG } from '../../data/defaultData';
-import { UniversalApiConfig } from '../../types/story';
+import { UniversalApiConfig, WebSearchProvider } from '../../types/story';
 import {
   X,
   Server,
@@ -17,6 +17,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Search,
 } from 'lucide-react';
 
 interface EnvStatus {
@@ -25,7 +26,75 @@ interface EnvStatus {
   defaultUniversalBaseUrl: string;
   defaultUniversalModel: string;
   hasUniversalImageEndpoint: boolean;
+  defaultSearchProvider?: WebSearchProvider;
+  hasSearchKey?: boolean;
 }
+
+const SEARCH_PROVIDER_OPTIONS: {
+  id: WebSearchProvider;
+  label: string;
+  badge: string;
+  desc: string;
+  needsKey?: boolean;
+  needsUrl?: boolean;
+  keyHint?: string;
+  urlPlaceholder?: string;
+}[] = [
+  {
+    id: 'builtin',
+    label: '内置免费聚合',
+    badge: '免 Key',
+    desc: 'Bing 实时中文资讯 + DuckDuckGo + 国内热榜自动聚合，零配置开箱即用。',
+  },
+  {
+    id: 'bocha',
+    label: '博查 AI 搜索',
+    badge: '国内推荐',
+    desc: '国内直连、专为中文 AI 联网优化，摘要精准（bochaai.com）。',
+    needsKey: true,
+    keyHint: '填写博查 API Key（sk-...），或在 .env 配置 BOCHA_API_KEY',
+  },
+  {
+    id: 'tavily',
+    label: 'Tavily AI',
+    badge: '全球热门',
+    desc: '专为 AI Agent 设计的实时检索 API，每月提供免费额度（tavily.com）。',
+    needsKey: true,
+    keyHint: '填写 Tavily API Key（tvly-...），或在 .env 配置 TAVILY_API_KEY',
+  },
+  {
+    id: 'serper',
+    label: 'Serper 资讯',
+    badge: '海外快讯',
+    desc: '高速度实时新闻与网页检索 API（serper.dev）。',
+    needsKey: true,
+    keyHint: '填写 Serper X-API-KEY，或在 .env 配置 SERPER_API_KEY',
+  },
+  {
+    id: 'searxng',
+    label: 'SearXNG 自托管',
+    badge: '隐私开源',
+    desc: '对接你自己部署的开源 SearXNG 实例（需开启 JSON 输出）。',
+    needsUrl: true,
+    urlPlaceholder: 'https://searx.your-domain.com',
+  },
+  {
+    id: 'custom',
+    label: '自定义 Webhook',
+    badge: '通用接入',
+    desc: '对接任意自建搜索接口（POST { query, limit } 返回 { results: [...] }）。',
+    needsUrl: true,
+    needsKey: true,
+    keyHint: '可选 Bearer Token（留空则不带鉴权头）',
+    urlPlaceholder: 'https://your-search-api.com/search',
+  },
+  {
+    id: 'none',
+    label: '关闭联网',
+    badge: '离线',
+    desc: '不发起联网检索，仅依赖大模型自身知识库或手工投喂素材创作。',
+  },
+];
 
 const OPEN_API_PRESETS = [
   {
@@ -91,14 +160,18 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
   const [envStatus, setEnvStatus] = useState<EnvStatus | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [showImageKey, setShowImageKey] = useState(false);
+  const [showSearchKey, setShowSearchKey] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [isTestingSearch, setIsTestingSearch] = useState(false);
+  const [searchTestResult, setSearchTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setDraftConfig({ ...DEFAULT_API_CONFIG, ...apiConfig });
       setTestResult(null);
+      setSearchTestResult(null);
       fetch('/api/config/env-status')
         .then((r) => r.json())
         .then((data) => setEnvStatus(data))
@@ -108,6 +181,10 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
 
   if (!isOpen) return null;
 
+  const activeSearchMeta =
+    SEARCH_PROVIDER_OPTIONS.find((opt) => opt.id === (draftConfig.searchProvider || 'builtin')) ||
+    SEARCH_PROVIDER_OPTIONS[0];
+
   const handleSave = () => {
     setApiConfig(draftConfig);
     onClose();
@@ -116,6 +193,36 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
   const handleReset = () => {
     setDraftConfig(DEFAULT_API_CONFIG);
     setTestResult(null);
+    setSearchTestResult(null);
+  };
+
+  const handleTestSearch = async () => {
+    setIsTestingSearch(true);
+    setSearchTestResult(null);
+    try {
+      const res = await fetch('/api/search/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: 'AI 工具 最新趋势',
+          searchConfig: {
+            searchProvider: draftConfig.searchProvider || 'builtin',
+            searchApiKey: draftConfig.searchApiKey,
+            searchEndpoint: draftConfig.searchEndpoint,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setSearchTestResult({ ok: true, msg: data.message || '搜索工具连通正常' });
+      } else {
+        setSearchTestResult({ ok: false, msg: data.error || '搜索测试失败' });
+      }
+    } catch (err: any) {
+      setSearchTestResult({ ok: false, msg: err?.message || '搜索请求失败' });
+    } finally {
+      setIsTestingSearch(false);
+    }
   };
 
   const handleTestConnection = async () => {
@@ -236,7 +343,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                 </span>
               </div>
               <p className="text-2xs text-stone-500 mt-1">
-                自填 Gemini API Key（可选代理地址），原生支持 Google Search 联网热点检索与 Gemini 生图。
+                自填 Gemini API Key（可选代理地址），支持 Gemini 文本与生图；联网搜索由下方独立引擎提供。
               </p>
             </button>
           </div>
@@ -326,6 +433,118 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                 硅基流动（送额度） <ExternalLink className="w-3 h-3" />
               </a>
             </div>
+          </div>
+
+          {/* Decoupled Multi-Engine Web Search Config (Works for ALL LLMs) */}
+          <div className="pt-3 border-t border-stone-200/70 dark:border-stone-700/70 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
+                <Search className="w-3.5 h-3.5 text-amber-600" />
+                <span>联网搜索工具（已剥离 Google Search，全模型通用）</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleTestSearch}
+                disabled={isTestingSearch}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-2xs font-semibold rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:border-amber-500 text-stone-700 dark:text-stone-300 disabled:opacity-50"
+              >
+                <RotateCw className={`w-3 h-3 ${isTestingSearch ? 'animate-spin' : ''}`} />
+                <span>{isTestingSearch ? '测试中...' : '测试搜索'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {SEARCH_PROVIDER_OPTIONS.map((opt) => {
+                const isSelected = (draftConfig.searchProvider || 'builtin') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setDraftConfig((prev) => ({ ...prev, searchProvider: opt.id }));
+                      setSearchTestResult(null);
+                    }}
+                    className={`px-2.5 py-1.5 text-2xs font-medium rounded-lg border transition-colors flex items-center gap-1.5 ${
+                      isSelected
+                        ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 font-semibold'
+                        : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 hover:border-stone-300'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="text-[10px] opacity-70">{opt.badge}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-2xs text-stone-500">{activeSearchMeta.desc}</p>
+
+            {(activeSearchMeta.needsKey || activeSearchMeta.needsUrl) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
+                {activeSearchMeta.needsUrl && (
+                  <div className={activeSearchMeta.needsKey ? '' : 'sm:col-span-2'}>
+                    <label className="text-2xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                      {activeSearchMeta.id === 'searxng' ? 'SearXNG 实例地址' : '自定义搜索接口地址'}
+                    </label>
+                    <input
+                      type="text"
+                      value={draftConfig.searchEndpoint || ''}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, searchEndpoint: e.target.value }))
+                      }
+                      placeholder={activeSearchMeta.urlPlaceholder || 'https://...'}
+                      className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+
+                {activeSearchMeta.needsKey && (
+                  <div className={activeSearchMeta.needsUrl ? '' : 'sm:col-span-2'}>
+                    <label className="text-2xs font-semibold text-stone-700 dark:text-stone-300 flex items-center justify-between mb-1">
+                      <span>搜索 API Key</span>
+                      {envStatus?.hasSearchKey && (
+                        <span className="font-normal text-stone-400">留空将回退服务端 .env</span>
+                      )}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showSearchKey ? 'text' : 'password'}
+                        value={draftConfig.searchApiKey || ''}
+                        onChange={(e) =>
+                          setDraftConfig((prev) => ({ ...prev, searchApiKey: e.target.value }))
+                        }
+                        placeholder={activeSearchMeta.keyHint || '输入搜索接口 API Key'}
+                        className="w-full pl-3 pr-9 py-1.5 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSearchKey((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                      >
+                        {showSearchKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {searchTestResult && (
+              <div
+                className={`px-3 py-2 rounded-lg text-2xs flex items-start gap-1.5 border ${
+                  searchTestResult.ok
+                    ? 'bg-emerald-50 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-rose-50 dark:bg-rose-950/25 border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {searchTestResult.ok ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                )}
+                <span>{searchTestResult.msg}</span>
+              </div>
+            )}
           </div>
 
           {/* Collapsible Advanced Settings */}
@@ -454,79 +673,48 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
             </div>
           </div>
 
-          {/* Search / Temperature / Timeout */}
-          {draftConfig.provider === 'gemini' ? (
-            <label className="flex items-center justify-between text-xs cursor-pointer pt-1">
-              <span className="text-stone-700 dark:text-stone-300">
-                模块 1 启用 Google Search 实时联网搜索接地
-              </span>
+          {/* Temperature & Timeout */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                采样温度 (0.0 - 1.2)
+              </label>
               <input
-                type="checkbox"
-                checked={draftConfig.enableGoogleSearch}
+                type="number"
+                step="0.1"
+                min="0"
+                max="1.2"
+                value={draftConfig.universalTemperature}
                 onChange={(e) =>
-                  setDraftConfig((prev) => ({ ...prev, enableGoogleSearch: e.target.checked }))
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    universalTemperature: parseFloat(e.target.value) || 0.7,
+                  }))
                 }
-                className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
+                className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
               />
-            </label>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  外部检索 Webhook（可选）
-                </label>
-                <input
-                  type="text"
-                  value={draftConfig.searchEndpoint || ''}
-                  onChange={(e) =>
-                    setDraftConfig((prev) => ({ ...prev, searchEndpoint: e.target.value }))
-                  }
-                  placeholder="https://.../search"
-                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
-                />
-              </div>
+            </div>
 
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  采样温度 (0.0 - 1.2)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="1.2"
-                  value={draftConfig.universalTemperature}
-                  onChange={(e) =>
-                    setDraftConfig((prev) => ({
-                      ...prev,
-                      universalTemperature: parseFloat(e.target.value) || 0.7,
-                    }))
-                  }
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                  请求超时 (ms)
-                </label>
-                <input
-                  type="number"
-                  step="5000"
-                  min="5000"
-                  max="120000"
-                  value={draftConfig.timeoutMs}
-                  onChange={(e) =>
-                    setDraftConfig((prev) => ({
+            <div>
+              <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
+                请求超时 (ms)
+              </label>
+              <input
+                type="number"
+                step="5000"
+                min="5000"
+                max="120000"
+                value={draftConfig.timeoutMs}
+                onChange={(e) =>
+                  setDraftConfig((prev) => ({
                       ...prev,
                       timeoutMs: parseInt(e.target.value, 10) || 60000,
                     }))
                   }
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
-                />
-              </div>
+                className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none"
+              />
             </div>
-          )}
+          </div>
             </div>
           )}
         </div>

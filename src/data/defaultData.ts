@@ -14,8 +14,9 @@ export const DEFAULT_API_CONFIG: UniversalApiConfig = {
   imageEndpoint: '',
   imageApiKey: '',
   imageModel: 'dall-e-3',
+  searchProvider: 'builtin',
+  searchApiKey: '',
   searchEndpoint: '',
-  enableGoogleSearch: true,
   timeoutMs: 60000,
   universalTemperature: 0.7,
 };

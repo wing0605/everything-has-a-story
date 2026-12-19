@@ -1,0 +1,224 @@
+const path = require('path');
+const fs = require('fs');
+const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+
+const APP_TITLE = '万物皆可故事 · 公众号全流程创作工作台';
+let mainWindow = null;
+let serverHandle = null;
+let boundUrl = '';
+
+function isSafeExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function getDesktopDataRoot() {
+  // Portable Electron .exe stores data next to the executable; installed app uses standard userData
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    return process.env.PORTABLE_EXECUTABLE_DIR;
+  }
+  return app.getPath('userData');
+}
+
+async function bootEmbeddedServer() {
+  const dataRoot = getDesktopDataRoot();
+  const bundleRoot = app.getAppPath();
+  fs.mkdirSync(dataRoot, { recursive: true });
+
+  process.env.NODE_ENV = 'production';
+  process.env.APP_DESKTOP_MODE = 'electron';
+  process.env.STORY_SERVER_NO_AUTOSTART = '1';
+  process.env.APP_DATA_ROOT = dataRoot;
+  process.env.APP_BUNDLE_ROOT = bundleRoot;
+  process.env.APP_DIST_DIR = path.join(bundleRoot, 'dist');
+  process.env.APP_ASSETS_DIR = path.join(bundleRoot, 'src', 'assets');
+
+  const serverModulePath = path.join(bundleRoot, 'dist-server', 'server.cjs');
+  if (!fs.existsSync(serverModulePath)) {
+    throw new Error(`未找到打包后的服务端文件：${serverModulePath}，请先执行 npm run build:server`);
+  }
+
+  const serverBundle = require(serverModulePath);
+  const startServer = serverBundle.startServer || (serverBundle.default && serverBundle.default.startServer);
+  if (typeof startServer !== 'function') {
+    throw new Error('服务端模块缺少 startServer 导出入口');
+  }
+
+  const started = await startServer({
+    host: '127.0.0.1',
+    port: Number(process.env.PORT) || 3000,
+    autoPort: true,
+    openBrowser: false,
+  });
+
+  serverHandle = started.server;
+  boundUrl = started.url;
+  return started;
+}
+
+function setupAppMenu(dataRoot) {
+  const template = [
+    {
+      label: '文件',
+      submenu: [
+        {
+          label: '打开本地数据目录 (.local-data)',
+          click: () => {
+            const localDataDir = path.join(dataRoot, '.local-data');
+            fs.mkdirSync(localDataDir, { recursive: true });
+            shell.openPath(localDataDir);
+          },
+        },
+        {
+          label: '打开配置目录 (.env 所在位置)',
+          click: () => {
+            shell.openPath(dataRoot);
+          },
+        },
+        {
+          label: '在系统浏览器中打开',
+          click: () => {
+            if (boundUrl && isSafeExternalUrl(boundUrl)) {
+              shell.openExternal(boundUrl);
+            }
+          },
+        },
+        { type: 'separator' },
+        { role: 'quit', label: '退出' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '刷新页面' },
+        { role: 'forceReload', label: '强制刷新' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '重置缩放' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '切换全屏' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createMainWindow(url) {
+  const localOrigin = new URL(url).origin;
+
+  const windowIconPath = path.join(__dirname, 'icons', 'icon.png');
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 1024,
+    minHeight: 680,
+    title: APP_TITLE,
+    icon: fs.existsSync(windowIconPath) ? windowIconPath : undefined,
+    backgroundColor: '#fafaf9',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  // External links (e.g. mp.weixin.qq.com, image sources) open safely in system browser
+  mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (isSafeExternalUrl(targetUrl)) {
+      shell.openExternal(targetUrl);
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    try {
+      const targetOrigin = new URL(targetUrl).origin;
+      if (targetOrigin !== localOrigin) {
+        event.preventDefault();
+        if (isSafeExternalUrl(targetUrl)) {
+          shell.openExternal(targetUrl);
+        }
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.loadURL(url);
+}
+
+const gotSingleLock = app.requestSingleInstanceLock();
+if (!gotSingleLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    try {
+      const dataRoot = getDesktopDataRoot();
+      setupAppMenu(dataRoot);
+      const { url } = await bootEmbeddedServer();
+      createMainWindow(url);
+    } catch (err) {
+      console.error('[electron] Startup error:', err);
+      dialog.showErrorBox('启动失败', String(err?.message || err));
+      app.quit();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
+  app.on('before-quit', () => {
+    if (serverHandle) {
+      try {
+        serverHandle.close();
+      } catch {
+        // ignore
+      }
+      serverHandle = null;
+    }
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0 && boundUrl) {
+      createMainWindow(boundUrl);
+    }
+  });
+}

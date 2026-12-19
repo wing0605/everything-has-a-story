@@ -8,6 +8,9 @@ import {
   parseMarkdownBlocks,
   generateWeChatInlineHtml,
   WECHAT_THEME_LIST,
+  WECHAT_LAYOUT_FORMATS,
+  WECHAT_IMAGE_FRAMES,
+  WECHAT_STYLE_PRESETS,
   recommendThemeForStyleMode,
 } from '../src/utils/wechatHtmlGenerator.js';
 import {
@@ -21,6 +24,18 @@ import {
   assertSafeRemoteImageUrl,
   extractWhitelistIpFromError,
 } from '../server/services/wechatApi.js';
+import {
+  getWritableRootDir,
+  getLocalDataDir,
+  getEnvFilePath,
+  getDistDir,
+} from '../server/services/runtimePaths.js';
+import {
+  parseBingNewsRss,
+  sanitizeHttpUrl,
+  assertSafeSearchEndpoint,
+  resolveSearchProvider,
+} from '../server/services/webSearch.js';
 
 test('extractJsonFromText parses plain, fenced, and embedded JSON', () => {
   assert.deepEqual(extractJsonFromText('{"ok": true}'), { ok: true });
@@ -193,5 +208,150 @@ test('all 8 WeChat themes and new divider styles render valid inline HTML', () =
   assert.equal(recommendThemeForStyleMode('finance'), 'finance-navy');
   assert.equal(recommendThemeForStyleMode('xianxia'), 'cinnabar-ink');
 });
+
+test('all 6 structural layout formats, 4 image frames, and 6 presets produce distinct structural HTML', () => {
+  assert.equal(WECHAT_LAYOUT_FORMATS.length, 6);
+  assert.equal(WECHAT_IMAGE_FRAMES.length, 4);
+  assert.equal(WECHAT_STYLE_PRESETS.length, 6);
+
+  const sampleMd = [
+    '### 核心章节',
+    '',
+    '> 关键金句段落',
+    '',
+    '- 要点一',
+    '- 要点二',
+    '',
+    '[插图1]',
+    '',
+    '```ts',
+    'const ok = true;',
+    '```',
+  ].join('\n');
+
+  const cardHtml = generateWeChatInlineHtml({
+    ...DEFAULT_PROJECT,
+    layoutSettings: {
+      ...DEFAULT_PROJECT.layoutSettings,
+      layoutFormat: 'card-digest',
+      imageFrame: 'soft-shadow',
+      autoNumberHeadings: true,
+      showHeaderMeta: true,
+    },
+    storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: sampleMd },
+  });
+  assert.ok(cardHtml.includes('✦ 核心要点'), 'card-digest should render callout card label');
+  assert.ok(cardHtml.includes('✓'), 'card-digest should render checklist check badge');
+  assert.ok(cardHtml.includes('阅读导览'), 'card-digest should render reading guide meta card');
+
+  const techHtml = generateWeChatInlineHtml({
+    ...DEFAULT_PROJECT,
+    layoutSettings: {
+      ...DEFAULT_PROJECT.layoutSettings,
+      layoutFormat: 'tech-doc',
+      imageFrame: 'magazine-border',
+      autoNumberHeadings: true,
+      showHeaderMeta: true,
+    },
+    storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: sampleMd },
+  });
+  assert.ok(techHtml.includes('NOTE // 提示'), 'tech-doc should render engineering NOTE box');
+  assert.ok(techHtml.includes('#FF5F56'), 'tech-doc should render macOS 3-dot code window');
+  assert.ok(techHtml.includes('## 01'), 'tech-doc should render numbered ## heading');
+  assert.ok(techHtml.includes('图 01'), 'magazine-border frame should render numbered figure caption');
+
+  const journalHtml = generateWeChatInlineHtml({
+    ...DEFAULT_PROJECT,
+    layoutSettings: {
+      ...DEFAULT_PROJECT.layoutSettings,
+      layoutFormat: 'minimal-journal',
+      imageFrame: 'polaroid',
+      autoNumberHeadings: false,
+      showHeaderMeta: true,
+    },
+    storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: sampleMd },
+  });
+  assert.ok(journalHtml.includes('✦ 核心章节 ✦'), 'minimal-journal should render centered star heading');
+  assert.ok(journalHtml.includes('border: 1px dashed'), 'minimal-journal should render dashed sticky note quote');
+
+  const newspaperHtml = generateWeChatInlineHtml({
+    ...DEFAULT_PROJECT,
+    layoutSettings: {
+      ...DEFAULT_PROJECT.layoutSettings,
+      layoutFormat: 'newspaper-column',
+      autoNumberHeadings: true,
+      showHeaderMeta: true,
+    },
+    storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: sampleMd },
+  });
+  assert.ok(newspaperHtml.includes('01 · 核心章节'), 'newspaper-column should render numbered inverted heading');
+  assert.ok(newspaperHtml.includes('文 / '), 'newspaper-column should render newspaper byline masthead');
+  const newspaperApiHtml = generateWeChatInlineHtml(
+    {
+      ...DEFAULT_PROJECT,
+      layoutSettings: {
+        ...DEFAULT_PROJECT.layoutSettings,
+        layoutFormat: 'newspaper-column',
+        autoNumberHeadings: true,
+        showHeaderMeta: true,
+      },
+      storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: sampleMd },
+    },
+    { forWeChatApi: true }
+  );
+  assert.ok(newspaperApiHtml.includes('· 专栏'), 'newspaper-column forWeChatApi should render column meta bar');
+});
+
+test('runtimePaths honors APP_DATA_ROOT and APP_DIST_DIR overrides for packaged exe builds', () => {
+  const prevDataRoot = process.env.APP_DATA_ROOT;
+  const prevDistDir = process.env.APP_DIST_DIR;
+  try {
+    process.env.APP_DATA_ROOT = '/tmp/story-portable-test';
+    process.env.APP_DIST_DIR = '/tmp/story-bundle-dist';
+    assert.equal(getWritableRootDir(), '/tmp/story-portable-test');
+    assert.equal(getLocalDataDir(), '/tmp/story-portable-test/.local-data');
+    assert.equal(getEnvFilePath(), '/tmp/story-portable-test/.env');
+    assert.equal(getDistDir(), '/tmp/story-bundle-dist');
+  } finally {
+    if (prevDataRoot === undefined) delete process.env.APP_DATA_ROOT;
+    else process.env.APP_DATA_ROOT = prevDataRoot;
+    if (prevDistDir === undefined) delete process.env.APP_DIST_DIR;
+    else process.env.APP_DIST_DIR = prevDistDir;
+  }
+});
+
+test('webSearch parses Bing RSS, sanitizes URLs, blocks unsafe search endpoints, and resolves providers', () => {
+  const sampleRss = `
+    <rss><channel>
+      <item>
+        <title><![CDATA[AI 工作流新进展 &amp; 实测]]></title>
+        <link>https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fnews.example.com%2Farticle-1</link>
+        <description><![CDATA[<p>详细摘要内容</p>]]></description>
+        <News:Source>示例科技报</News:Source>
+      </item>
+    </channel></rss>
+  `;
+  const parsed = parseBingNewsRss(sampleRss, 5);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].title, 'AI 工作流新进展 & 实测');
+  assert.equal(parsed[0].url, 'https://news.example.com/article-1');
+  assert.equal(parsed[0].snippet, '详细摘要内容');
+  assert.equal(parsed[0].source, '示例科技报');
+
+  assert.equal(sanitizeHttpUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeHttpUrl('https://bochaai.com/search'), 'https://bochaai.com/search');
+
+  assert.equal(assertSafeSearchEndpoint('https://searx.example.com/'), 'https://searx.example.com');
+  assert.throws(() => assertSafeSearchEndpoint('http://169.254.169.254/latest/meta-data/'));
+  assert.throws(() => assertSafeSearchEndpoint('http://127.0.0.1:8888'));
+  assert.throws(() => assertSafeSearchEndpoint('file:///etc/passwd'));
+
+  assert.equal(resolveSearchProvider({ searchProvider: 'bocha' }), 'bocha');
+  assert.equal(resolveSearchProvider({ searchProvider: 'tavily' }), 'tavily');
+  assert.equal(resolveSearchProvider({ searchProvider: 'searxng' }), 'searxng');
+  assert.equal(resolveSearchProvider({ searchProvider: 'none' }), 'none');
+});
+
+
 
 

@@ -3,15 +3,20 @@ import { useStory } from '../../context/StoryContext';
 import {
   generateWeChatInlineHtml,
   parseMarkdownBlocks,
+  WECHAT_THEMES,
   WECHAT_THEME_LIST,
+  WECHAT_LAYOUT_FORMATS,
+  WECHAT_IMAGE_FRAMES,
+  WECHAT_STYLE_PRESETS,
   WeChatThemeCategory,
+  WeChatStylePreset,
   recommendThemeForStyleMode,
 } from '../../utils/wechatHtmlGenerator';
+import { WeChatLayoutFormat, WeChatLayoutSettings } from '../../types/story';
 import { withBasePath } from '../../utils/assetUrl';
 import {
   Copy,
   Check,
-  Sliders,
   ArrowRight,
   ThumbsUp,
   Heart,
@@ -26,6 +31,9 @@ import {
   LayoutList,
   MessageSquareShare,
   Sparkles,
+  LayoutTemplate,
+  Palette,
+  Frame,
 } from 'lucide-react';
 
 const THEME_CATEGORY_TABS: { id: 'all' | WeChatThemeCategory; label: string }[] = [
@@ -36,6 +44,134 @@ const THEME_CATEGORY_TABS: { id: 'all' | WeChatThemeCategory; label: string }[] 
   { id: 'classic_emotion', label: '国风情感' },
 ];
 
+/** Crisp miniature visual skeleton showing structural layout differences (not just color) */
+const FormatWireframe: React.FC<{ format: WeChatLayoutFormat; accent: string; quoteBg: string }> = ({
+  format,
+  accent,
+  quoteBg,
+}) => {
+  switch (format) {
+    case 'numbered-magazine':
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-2 flex flex-col justify-between overflow-hidden">
+          <div className="flex items-end gap-1.5 border-b border-stone-200 dark:border-stone-700 pb-1">
+            <span className="text-[13px] font-black leading-none opacity-30 font-serif" style={{ color: accent }}>
+              01
+            </span>
+            <div className="h-1.5 w-14 rounded-xs" style={{ backgroundColor: accent }} />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-serif font-bold leading-none" style={{ color: accent }}>
+              “
+            </span>
+            <div className="flex-1 space-y-1">
+              <div className="h-1 w-full bg-stone-200 dark:bg-stone-700 rounded-xs" />
+              <div className="h-1 w-3/4 bg-stone-200 dark:bg-stone-700 rounded-xs" />
+            </div>
+          </div>
+        </div>
+      );
+    case 'card-digest':
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-1.5 flex flex-col justify-between overflow-hidden">
+          <div
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-xs border-l-2"
+            style={{ backgroundColor: quoteBg, borderLeftColor: accent }}
+          >
+            <span
+              className="text-[8px] font-bold px-1 rounded-xs text-white leading-tight"
+              style={{ backgroundColor: accent }}
+            >
+              01
+            </span>
+            <div className="h-1.5 w-12 rounded-xs bg-stone-500/50" />
+          </div>
+          <div
+            className="rounded-xs px-1.5 py-1 border flex items-center gap-1"
+            style={{ backgroundColor: quoteBg, borderColor: `${accent}40` }}
+          >
+            <span className="text-[8px] font-bold leading-none" style={{ color: accent }}>
+              ✓
+            </span>
+            <div className="h-1 flex-1 bg-stone-400/50 rounded-xs" />
+          </div>
+        </div>
+      );
+    case 'newspaper-column':
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-2 flex flex-col justify-between overflow-hidden">
+          <div className="space-y-0.5">
+            <div className="h-[2px] w-full" style={{ backgroundColor: accent }} />
+            <div className="h-[1px] w-full bg-stone-300 dark:bg-stone-700" />
+          </div>
+          <div className="flex items-center gap-1.5 border-b-2 pb-0.5" style={{ borderBottomColor: accent }}>
+            <span
+              className="text-[8px] font-bold px-1.5 py-0.5 text-white leading-none"
+              style={{ backgroundColor: accent }}
+            >
+              栏目 01
+            </span>
+            <div className="h-1 w-10 bg-stone-300 dark:bg-stone-700" />
+          </div>
+          <div className="border-y border-stone-300 dark:border-stone-700 py-0.5 flex justify-center">
+            <div className="h-1 w-16 bg-stone-400/70" />
+          </div>
+        </div>
+      );
+    case 'minimal-journal':
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-1.5 flex flex-col justify-between items-center overflow-hidden">
+          <div className="flex items-center gap-1 text-[9px] font-serif" style={{ color: accent }}>
+            <span>✦</span>
+            <div className="h-1.5 w-10 rounded-xs" style={{ backgroundColor: accent }} />
+            <span>✦</span>
+          </div>
+          <div
+            className="w-full rounded-xs border border-dashed px-2 py-1 flex flex-col items-center gap-1"
+            style={{ borderColor: accent, backgroundColor: quoteBg }}
+          >
+            <div className="h-1 w-14 bg-stone-400/60 rounded-xs" />
+            <div className="h-1 w-10 bg-stone-300/80 rounded-xs" />
+          </div>
+        </div>
+      );
+    case 'tech-doc':
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-1.5 flex flex-col justify-between overflow-hidden">
+          <div className="flex items-center gap-1 font-mono text-[8px] font-bold" style={{ color: accent }}>
+            <span>## 01</span>
+            <div className="h-1.5 w-12 rounded-xs bg-stone-400/60" />
+          </div>
+          <div className="rounded-xs bg-slate-900 px-1.5 py-1 flex items-center justify-between">
+            <div className="flex items-center gap-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            </div>
+            <div className="h-1 w-14 bg-slate-500 rounded-xs" />
+          </div>
+        </div>
+      );
+    case 'classic-book':
+    default:
+      return (
+        <div className="w-full h-[54px] rounded-md bg-white dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 p-2 flex flex-col justify-between overflow-hidden">
+          <div className="flex flex-col gap-0.5">
+            <div className="h-1.5 w-14 rounded-xs" style={{ backgroundColor: accent }} />
+            <div className="h-[2px] w-6 rounded-xs opacity-60" style={{ backgroundColor: accent }} />
+          </div>
+          <div className="space-y-1">
+            <div className="h-1 w-full pl-3">
+              <div className="h-full w-full bg-stone-300 dark:bg-stone-700 rounded-xs" />
+            </div>
+            <div className="h-1 w-full bg-stone-200 dark:bg-stone-800 rounded-xs" />
+            <div className="h-1 w-4/5 bg-stone-200 dark:bg-stone-800 rounded-xs" />
+          </div>
+        </div>
+      );
+  }
+};
+
 export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = ({
   onOpenWeChatPush,
 }) => {
@@ -44,11 +180,15 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
   const draft = currentProject.storyDraft;
   const illustrations = currentProject.illustrations || [];
 
-  const [leftTab, setLeftTab] = useState<'theme' | 'params' | 'images'>('theme');
+  const [leftTab, setLeftTab] = useState<'format' | 'theme' | 'params' | 'images'>('format');
   const [themeCategory, setThemeCategory] = useState<'all' | WeChatThemeCategory>('all');
   const [previewScene, setPreviewScene] = useState<'article' | 'feed' | 'share'>('article');
   const [copySuccess, setCopySuccess] = useState(false);
   const [copyHtmlCode, setCopyHtmlCode] = useState(false);
+
+  const activeFormat: WeChatLayoutFormat = settings.layoutFormat || 'classic-book';
+  const activeFrame = settings.imageFrame || 'clean';
+  const activeThemeMeta = WECHAT_THEMES[settings.theme] || WECHAT_THEMES['warm-paper'];
 
   const coverImgUrl = illustrations.find((i) => i.type === 'cover' && i.generatedImageUrl)?.generatedImageUrl;
   const coverFocusY = currentProject.wechatDraft?.coverFocusY || 'center';
@@ -104,7 +244,10 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
     }
   };
 
-  const updateSetting = <K extends keyof typeof settings>(key: K, value: (typeof settings)[K]) => {
+  const updateSetting = <K extends keyof WeChatLayoutSettings>(
+    key: K,
+    value: WeChatLayoutSettings[K]
+  ) => {
     updateProject((prev) => ({
       ...prev,
       layoutSettings: {
@@ -112,6 +255,28 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
         [key]: value,
       },
     }));
+  };
+
+  const updateSettingsBatch = (patch: Partial<WeChatLayoutSettings>) => {
+    updateProject((prev) => ({
+      ...prev,
+      layoutSettings: {
+        ...prev.layoutSettings,
+        ...patch,
+      },
+    }));
+  };
+
+  const applyPreset = (preset: WeChatStylePreset) => {
+    updateSettingsBatch({
+      theme: preset.theme,
+      layoutFormat: preset.layoutFormat,
+      imageFrame: preset.imageFrame,
+      dividerStyle: preset.dividerStyle,
+      autoNumberHeadings: preset.autoNumberHeadings,
+      showHeaderMeta: preset.showHeaderMeta,
+      indent: preset.indent,
+    });
   };
 
   const updateIllustrationPosition = (illId: string, blockIdx: number | undefined) => {
@@ -132,7 +297,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
             微信公众号所见即所得排版与拟真手机预览
           </h2>
           <p className="text-2xs text-stone-500 truncate">
-            预览与导出完全一致 · 支持表格、斜体、删除线、外链自动转微信脚注与自定义插图位置
+            6 种结构版式 × 8 款配色主题 × 4 种配图相框 · 预览与导出完全一致，外链自动转微信脚注
           </p>
         </div>
 
@@ -183,34 +348,46 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Controls (5 cols, tabbed) */}
         <div className="lg:col-span-5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col min-h-0 overflow-hidden">
-          <div className="flex items-center border-b border-stone-100 dark:border-stone-800 px-3 pt-2 gap-1 shrink-0">
+          <div className="flex items-center border-b border-stone-100 dark:border-stone-800 px-2 pt-2 gap-0.5 shrink-0 overflow-x-auto">
+            <button
+              onClick={() => setLeftTab('format')}
+              className={`px-2.5 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                leftTab === 'format'
+                  ? 'border-amber-600 text-amber-800 dark:text-amber-300'
+                  : 'border-transparent text-stone-500'
+              }`}
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              <span>版式格式</span>
+            </button>
+
             <button
               onClick={() => setLeftTab('theme')}
-              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+              className={`px-2.5 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 leftTab === 'theme'
                   ? 'border-amber-600 text-amber-800 dark:text-amber-300'
                   : 'border-transparent text-stone-500'
               }`}
             >
-              <Sliders className="w-3.5 h-3.5" />
-              <span>主题与字号</span>
+              <Palette className="w-3.5 h-3.5" />
+              <span>配色字号</span>
             </button>
 
             <button
               onClick={() => setLeftTab('params')}
-              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+              className={`px-2.5 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 leftTab === 'params'
                   ? 'border-amber-600 text-amber-800 dark:text-amber-300'
                   : 'border-transparent text-stone-500'
               }`}
             >
               <Type className="w-3.5 h-3.5" />
-              <span>段落与署名</span>
+              <span>段落署名</span>
             </button>
 
             <button
               onClick={() => setLeftTab('images')}
-              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 ${
+              className={`px-2.5 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                 leftTab === 'images'
                   ? 'border-amber-600 text-amber-800 dark:text-amber-300'
                   : 'border-transparent text-stone-500'
@@ -222,12 +399,165 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+            {leftTab === 'format' && (
+              <>
+                {/* 1. One-Click Master Presets */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span>一键大师套装（版式 + 配色 + 相框联动）</span>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {WECHAT_STYLE_PRESETS.map((preset) => {
+                      const presetTheme = WECHAT_THEMES[preset.theme];
+                      const isActive =
+                        activeFormat === preset.layoutFormat &&
+                        settings.theme === preset.theme &&
+                        activeFrame === preset.imageFrame;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => applyPreset(preset)}
+                          className={`px-2.5 py-2 rounded-lg border text-left transition-all flex items-center gap-2 ${
+                            isActive
+                              ? 'border-amber-600 bg-amber-50/50 dark:bg-amber-950/25 ring-1 ring-amber-600/20'
+                              : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 bg-stone-50/40 dark:bg-stone-800/30'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-7 rounded-xs shrink-0"
+                            style={{ backgroundColor: presetTheme?.primaryAccent || '#B45309' }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-stone-900 dark:text-stone-100 truncate">
+                              {preset.name}
+                            </div>
+                            <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
+                              {preset.subtitle}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. 6 Structural Layout Formats */}
+                <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                      6 种文章结构版式（自由搭配任意色彩）
+                    </span>
+                    <span className="text-[10px] text-stone-400">改变标题/引用/列表骨架</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {WECHAT_LAYOUT_FORMATS.map((fmt) => {
+                      const isSelected = activeFormat === fmt.id;
+                      return (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          onClick={() =>
+                            updateSettingsBatch({
+                              layoutFormat: fmt.id,
+                              imageFrame: fmt.recommendedFrame,
+                              autoNumberHeadings: fmt.defaultAutoNumber,
+                              showHeaderMeta: fmt.id !== 'classic-book',
+                              indent: fmt.id === 'classic-book',
+                            })
+                          }
+                          className={`p-2.5 rounded-xl border text-left transition-all flex flex-col gap-2 ${
+                            isSelected
+                              ? 'border-amber-600 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-600/25'
+                              : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700 bg-white dark:bg-stone-900'
+                          }`}
+                        >
+                          <FormatWireframe
+                            format={fmt.id}
+                            accent={activeThemeMeta.primaryAccent}
+                            quoteBg={activeThemeMeta.quoteBg}
+                          />
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-bold text-stone-900 dark:text-stone-100 truncate">
+                                {fmt.name}
+                              </span>
+                              <span className="text-[10px] text-amber-700 dark:text-amber-400 font-medium shrink-0">
+                                {fmt.tagline.split(' · ')[0]}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-stone-500 dark:text-stone-400 line-clamp-2 leading-snug">
+                              {fmt.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Image Frame Picker */}
+                <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-stone-300">
+                    <Frame className="w-3.5 h-3.5 text-stone-500" />
+                    <span>内文配图相框样式</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {WECHAT_IMAGE_FRAMES.map((fr) => (
+                      <button
+                        key={fr.id}
+                        type="button"
+                        onClick={() => updateSetting('imageFrame', fr.id)}
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                          activeFrame === fr.id
+                            ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                            : 'border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-400 hover:border-stone-300'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{fr.name}</div>
+                        <div className="text-[10px] opacity-75">{fr.hint}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 4. Structural Toggles */}
+                <div className="space-y-2.5 pt-2 border-t border-stone-100 dark:border-stone-800 text-xs">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-stone-700 dark:text-stone-300">章节小标题自动编号（01 / 02 / 03）</span>
+                    <input
+                      type="checkbox"
+                      checked={
+                        settings.autoNumberHeadings ??
+                        Boolean(WECHAT_LAYOUT_FORMATS.find((f) => f.id === activeFormat)?.defaultAutoNumber)
+                      }
+                      onChange={(e) => updateSetting('autoNumberHeadings', e.target.checked)}
+                      className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-stone-700 dark:text-stone-300">显示顶部刊头 / 预计阅读时长导读条</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.showHeaderMeta ?? activeFormat !== 'classic-book'}
+                      onChange={(e) => updateSetting('showHeaderMeta', e.target.checked)}
+                      className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+
             {leftTab === 'theme' && (
               <>
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-stone-700 dark:text-stone-300">
-                      排版主题风格（8 款差异化小标题与引用样式）
+                      色彩与字体主题（8 款配色 · 与 6 种结构版式自由混搭）
                     </div>
                     <button
                       type="button"

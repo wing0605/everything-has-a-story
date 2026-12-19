@@ -1,4 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
+import {
+  runWebSearch,
+  formatSearchResultsForPrompt,
+  type WebSearchProvider,
+} from './webSearch.js';
 
 export interface UniversalApiConfig {
   provider?: 'universal' | 'gemini';
@@ -8,8 +13,9 @@ export interface UniversalApiConfig {
   imageEndpoint?: string;
   imageApiKey?: string;
   imageModel?: string;
+  searchProvider?: WebSearchProvider;
+  searchApiKey?: string;
   searchEndpoint?: string;
-  enableGoogleSearch?: boolean;
   timeoutMs?: number;
   universalTemperature?: number;
 }
@@ -124,11 +130,42 @@ export async function callUnifiedLLM(opts: {
   prompt: string;
   systemInstruction?: string;
   useSearch?: boolean;
+  searchQuery?: string;
   seed?: number;
   apiConfig?: UniversalApiConfig;
-}): Promise<{ text: string; webSources: { title: string; url: string }[] }> {
+}): Promise<{ text: string; webSources: { title: string; url: string }[]; searchProviderLabel?: string }> {
   const cfg = opts.apiConfig || {};
   const provider = cfg.provider === 'gemini' ? 'gemini' : 'universal';
+
+  // Decoupled, model-agnostic web search (works with DeepSeek / Qwen / Ollama / OpenAI / Gemini)
+  let searchContext = '';
+  let searchProviderLabel: string | undefined;
+  const webSources: { title: string; url: string }[] = [];
+
+  if (opts.useSearch) {
+    try {
+      const searchRes = await runWebSearch(
+        opts.searchQuery || opts.prompt.slice(0, 120),
+        {
+          searchProvider: cfg.searchProvider,
+          searchApiKey: cfg.searchApiKey,
+          searchEndpoint: cfg.searchEndpoint,
+        },
+        6
+      );
+      searchProviderLabel = searchRes.providerLabel;
+      if (searchRes.items.length > 0) {
+        searchContext = formatSearchResultsForPrompt(searchRes.items, searchRes.providerLabel);
+        for (const item of searchRes.items) {
+          if (item.url) {
+            webSources.push({ title: item.source ? `${item.source} · ${item.title}` : item.title, url: item.url });
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Web search skipped:', e);
+    }
+  }
 
   if (provider === 'universal') {
     const baseUrl = (cfg.baseUrl || process.env.UNIVERSAL_API_BASE_URL || '').trim().replace(/\/$/, '');
@@ -139,27 +176,6 @@ export async function callUnifiedLLM(opts: {
     const model = (cfg.textModel || process.env.UNIVERSAL_API_MODEL || 'deepseek-chat').trim();
     const apiKey = (cfg.apiKey || process.env.UNIVERSAL_API_KEY || '').trim();
     const timeoutMs = Number(cfg.timeoutMs) || 60000;
-
-    let searchContext = '';
-    const webSources: { title: string; url: string }[] = [];
-
-    if (opts.useSearch && cfg.searchEndpoint) {
-      try {
-        const srRes = await fetch(cfg.searchEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: opts.prompt.slice(0, 300) }),
-        });
-        if (srRes.ok) {
-          const srData: any = await srRes.json();
-          if (srData?.results) {
-            searchContext = `\n\n【外部搜索接口返回参考】：\n${JSON.stringify(srData.results).slice(0, 2000)}`;
-          }
-        }
-      } catch (e) {
-        console.warn('Custom search endpoint skipped:', e);
-      }
-    }
 
     const messages: { role: string; content: string }[] = [];
     if (opts.systemInstruction) {
@@ -197,13 +213,13 @@ export async function callUnifiedLLM(opts: {
 
       const data: any = await response.json();
       const text = data?.choices?.[0]?.message?.content || '';
-      return { text, webSources };
+      return { text, webSources, searchProviderLabel };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  // Open Gemini API (user-supplied key in UI or fallback to .env)
+  // Open Gemini API (pure LLM without Google Search coupling; uses the same decoupled search context above)
   const geminiKey = (cfg.apiKey || process.env.GEMINI_API_KEY || '').trim();
   if (!geminiKey) {
     throw new Error('请点击右上角「接口」填写你的 Gemini API Key（或切换至 DeepSeek / 通义千问等开放接口）。');
@@ -219,28 +235,17 @@ export async function callUnifiedLLM(opts: {
   if (opts.seed !== undefined) {
     config.seed = opts.seed;
   }
-  if (opts.useSearch && cfg.enableGoogleSearch !== false) {
-    config.tools = [{ googleSearch: {} }];
-  }
 
   const response = await ai.models.generateContent({
     model,
-    contents: opts.prompt,
+    contents: opts.prompt + searchContext,
     config,
   });
-
-  const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-  const webSources = groundingChunks
-    .filter((chunk: any) => chunk.web?.uri)
-    .map((chunk: any) => ({
-      title: chunk.web?.title || '新闻事实来源',
-      url: chunk.web?.uri || '#',
-    }))
-    .slice(0, 6);
 
   return {
     text: response.text || '',
     webSources,
+    searchProviderLabel,
   };
 }
 

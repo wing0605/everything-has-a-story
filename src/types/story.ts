@@ -29,6 +29,15 @@ export interface StyleModeMeta {
   }[];
 }
 
+export type WebSearchProvider =
+  | 'builtin'
+  | 'bocha'
+  | 'tavily'
+  | 'serper'
+  | 'searxng'
+  | 'custom'
+  | 'none';
+
 export interface UniversalApiConfig {
   provider: 'universal' | 'gemini';
   apiKey: string;
@@ -37,8 +46,9 @@ export interface UniversalApiConfig {
   imageEndpoint: string;
   imageApiKey: string;
   imageModel: string;
+  searchProvider: WebSearchProvider;
+  searchApiKey: string;
   searchEndpoint: string;
-  enableGoogleSearch: boolean;
   timeoutMs: number;
   universalTemperature: number;
 }
@@ -106,8 +116,22 @@ export type WeChatTheme =
   | 'cinnabar-ink'
   | 'rose-editorial';
 
+export type WeChatLayoutFormat =
+  | 'classic-book'
+  | 'numbered-magazine'
+  | 'card-digest'
+  | 'newspaper-column'
+  | 'minimal-journal'
+  | 'tech-doc';
+
+export type WeChatImageFrame = 'clean' | 'magazine-border' | 'polaroid' | 'soft-shadow';
+
 export interface WeChatLayoutSettings {
   theme: WeChatTheme;
+  layoutFormat?: WeChatLayoutFormat;
+  imageFrame?: WeChatImageFrame;
+  autoNumberHeadings?: boolean;
+  showHeaderMeta?: boolean;
   fontSize: '15px' | '16px' | '17px';
   lineHeight: '1.75' | '1.9' | '2.1';
   indent: boolean;

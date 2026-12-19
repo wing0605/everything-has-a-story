@@ -1,0 +1,13 @@
+{
+  "name": "everything-has-a-story-portable",
+  "pkg": {
+    "assets": [
+      "dist/**/*",
+      "src/assets/**/*"
+    ],
+    "targets": [
+      "node20-win-x64"
+    ],
+    "outputPath": "release/portable"
+  }
+}

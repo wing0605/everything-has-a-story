@@ -1,0 +1,73 @@
+name: Build Windows Executables (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: '选择打包产物 (all = 绿色便携版 + Electron桌面版)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - portable
+          - electron
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests & type check
+        run: |
+          npm run lint
+          npm test
+
+      - name: Build frontend and standalone server bundle
+        run: |
+          npm run build
+          npm run build:server
+
+      - name: Build Portable Single-File .exe (@yao-pkg/pkg)
+        if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
+        run: npm run build:exe:portable
+
+      - name: Build Electron Desktop .exe (NSIS Installer + Portable)
+        if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
+        run: npm run build:exe:electron
+
+      - name: Upload Portable .exe Artifact
+        if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-exe
+          path: release/portable/**
+          if-no-files-found: error
+
+      - name: Upload Electron Desktop .exe Artifacts
+        if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-electron-desktop-exe
+          path: |
+            release/electron/*.exe
+          if-no-files-found: error

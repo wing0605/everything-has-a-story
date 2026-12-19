@@ -1,9 +1,10 @@
 import express, { Request, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import http from 'http';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { spawn } from 'child_process';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
 
 import {
   getModeGuidelines,
@@ -12,6 +13,12 @@ import {
   type WritingPersona,
 } from './server/prompts/styleModes.js';
 import { getRealTimeHotTrends } from './server/services/hotTrends.js';
+import {
+  runWebSearch,
+  resolveSearchProvider,
+  formatSearchResultsForPrompt,
+  type WebSearchConfig,
+} from './server/services/webSearch.js';
 import {
   callUnifiedLLM,
   streamUnifiedLLM,
@@ -41,21 +48,33 @@ import {
 } from './server/services/localDb.js';
 import { registerGitSyncRoutes } from './server/services/gitSync.js';
 import { registerWeChatRoutes } from './server/services/wechatApi.js';
+import {
+  getDistDir,
+  getEnvFilePath,
+  getLocalDataDir,
+  isElectronRuntime,
+  isPackagedExecutable,
+  isPkgRuntime,
+} from './server/services/runtimePaths.js';
 
-dotenv.config();
+dotenv.config({ path: getEnvFilePath() });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const app = express();
+export const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '25mb' }));
 
-// Health check endpoint for Docker / Nginx / Cloud Load Balancers
+// Health check endpoint for Docker / Nginx / Desktop / Portable Exe
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
     env: process.env.NODE_ENV || 'development',
+    runtime: isElectronRuntime()
+      ? 'electron'
+      : isPkgRuntime()
+      ? 'portable-exe'
+      : process.env.NODE_ENV === 'production'
+      ? 'production'
+      : 'development',
     uptimeSec: Math.floor(process.uptime()),
   });
 });
@@ -76,7 +95,49 @@ app.get('/api/config/env-status', (_req: Request, res: Response) => {
     defaultGeminiImageModel: DEFAULT_GEMINI_IMAGE_MODEL,
     hasUniversalImageEndpoint: Boolean(process.env.UNIVERSAL_IMAGE_ENDPOINT),
     hasWeChatConfig: Boolean(process.env.WECHAT_APP_ID && process.env.WECHAT_APP_SECRET),
+    defaultSearchProvider: resolveSearchProvider(),
+    hasSearchKey: Boolean(
+      process.env.SEARCH_API_KEY ||
+        process.env.BOCHA_API_KEY ||
+        process.env.TAVILY_API_KEY ||
+        process.env.SERPER_API_KEY
+    ),
   });
+});
+
+app.post('/api/search/test', async (req: Request, res: Response) => {
+  const { query = '人工智能 最新动态', searchConfig } = req.body as {
+    query?: string;
+    searchConfig?: WebSearchConfig;
+  };
+  try {
+    const result = await runWebSearch(query, searchConfig, 4);
+    if (result.provider === 'none') {
+      return res.json({
+        success: true,
+        provider: result.provider,
+        providerLabel: result.providerLabel,
+        count: 0,
+        message: '已关闭联网搜索（将仅依赖大模型自身知识库生成选题）。',
+      });
+    }
+    return res.json({
+      success: true,
+      provider: result.provider,
+      providerLabel: result.providerLabel,
+      count: result.items.length,
+      sampleTitle: result.items[0]?.title || '',
+      message:
+        result.items.length > 0
+          ? `${result.providerLabel} 连通成功！检索到 ${result.items.length} 条实时资讯（示例：${result.items[0].title.slice(0, 26)}）`
+          : `${result.providerLabel} 已连通，但当前关键词未返回结果。`,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || '搜索引擎连通测试失败',
+    });
+  }
 });
 
 app.post('/api/config/test', async (req: Request, res: Response) => {
@@ -182,24 +243,94 @@ ${modeInfo.writeRules}${personaText}`;
 });
 
 // -------------------------------------------------------------
-// Endpoint 1: Search Current Real-World Trends (Mode-Aware)
+// Endpoint 1: Search Current Real-World Trends (Multi-Engine Web Search + Optional AI Synthesis)
 // -------------------------------------------------------------
 app.post('/api/search-trends', async (req: Request, res: Response) => {
-  const { category, keyword, styleMode = 'urban_realism', apiConfig } = req.body as {
+  const {
+    category,
+    keyword,
+    styleMode = 'urban_realism',
+    directSearchOnly = false,
+    apiConfig,
+  } = req.body as {
     category?: string;
     keyword?: string;
     styleMode?: StyleMode;
+    directSearchOnly?: boolean;
     apiConfig?: UniversalApiConfig;
   };
 
   try {
     const modeInfo = getModeGuidelines(styleMode);
-    const topicHint = keyword ? `，且尽量包含或关联关键词「${keyword}」` : '';
+    const cleanKeyword = (keyword || '').trim();
+    const searchQuery = cleanKeyword
+      ? `${cleanKeyword} ${category && category !== 'general' ? category : ''}`.trim()
+      : `${modeInfo.label.split('·')[0]} 最新 热点 趋势`;
 
-    const prompt = `请检索最近全网真实发生的资讯、热议事件或实战案例。
+    // Step 1: Run decoupled web search engine (Built-in Bing/DDG / Bocha / Tavily / Serper / SearXNG / Custom)
+    let searchRes: Awaited<ReturnType<typeof runWebSearch>> | null = null;
+    try {
+      searchRes = await runWebSearch(
+        searchQuery,
+        {
+          searchProvider: apiConfig?.searchProvider,
+          searchApiKey: apiConfig?.searchApiKey,
+          searchEndpoint: apiConfig?.searchEndpoint,
+        },
+        6
+      );
+    } catch (searchErr: any) {
+      if (directSearchOnly) {
+        return res.status(400).json({
+          success: false,
+          error: searchErr?.message || '联网检索失败，请检查搜索工具配置',
+        });
+      }
+      console.warn('Primary web search failed, continuing with LLM synthesis:', searchErr?.message);
+    }
+
+    const directItems = (searchRes?.items || []).map((item, idx) => ({
+      id: `web-${Date.now()}-${idx}`,
+      title: item.title.slice(0, 36),
+      category: category || 'general',
+      summary: item.snippet || item.title,
+      humanInterestAngle: `${item.source || searchRes?.providerLabel || '全网资讯'}，可结合「${modeInfo.label}」视角切入改编`,
+      sourceSummary: [item.source, item.publishedAt].filter(Boolean).join(' · ') || searchRes?.providerLabel,
+      sources: item.url ? [{ title: item.source || '查看原文', url: item.url }] : [],
+    }));
+
+    // If user clicked "纯搜索直出" OR has no AI key configured yet, return real web search cards directly (0 LLM cost!)
+    const hasConfiguredLlmKey = Boolean(
+      (apiConfig?.apiKey || '').trim() ||
+        (apiConfig?.provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.UNIVERSAL_API_KEY) ||
+        (apiConfig?.baseUrl || '').includes('11434')
+    );
+
+    if (directSearchOnly || (!hasConfiguredLlmKey && directItems.length > 0)) {
+      if (directItems.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: '未检索到相关资讯，请换一个关键词或切换搜索引擎再试。',
+        });
+      }
+      return res.json({
+        success: true,
+        mode: 'direct-web-search',
+        searchProviderLabel: searchRes?.providerLabel,
+        trends: directItems,
+        sources: directItems.flatMap((t) => t.sources || []),
+      });
+    }
+
+    // Step 2: Synthesize structured angles with ANY configured LLM using the grounded search results
+    const topicHint = cleanKeyword ? `，且尽量包含或关联关键词「${cleanKeyword}」` : '';
+    const groundedBlock = searchRes?.items?.length
+      ? formatSearchResultsForPrompt(searchRes.items, searchRes.providerLabel)
+      : '';
+
+    const prompt = `请基于以下实时检索素材或近期热点，整理 4 条适合公众号创作的真实资讯、热议事件或实战案例。
 当前创作模式：【${modeInfo.label}】
-目标方向：${modeInfo.searchFocus}（分类标签：${category || '综合'}）${topicHint}。
-请找出 4 条真实、具体、有细节且极具改编/撰写潜力的素材。
+目标方向：${modeInfo.searchFocus}（分类标签：${category || '综合'}）${topicHint}。${groundedBlock}
 
 请务必按以下 JSON 数组格式直接输出（不要附加额外寒暄）：
 [
@@ -213,20 +344,46 @@ app.post('/api/search-trends', async (req: Request, res: Response) => {
   }
 ]`;
 
-    const { text, webSources } = await callUnifiedLLM({
+    const { text } = await callUnifiedLLM({
       prompt,
-      useSearch: true,
+      useSearch: false,
       apiConfig,
     });
+
+    const webSources = (searchRes?.items || [])
+      .filter((it) => it.url)
+      .map((it) => ({ title: it.source || it.title, url: it.url }));
 
     const parsed = extractJsonFromText(text);
     if (Array.isArray(parsed) && parsed.length > 0) {
       const enriched = parsed.map((item: any, idx: number) => ({
         ...item,
         id: item.id || `trend-${Date.now()}-${idx}`,
-        sources: webSources.length > 0 ? webSources.slice(idx * 2, idx * 2 + 2) : [],
+        sources:
+          webSources.length > 0
+            ? webSources.slice(idx, idx + 2).length > 0
+              ? webSources.slice(idx, idx + 2)
+              : webSources.slice(0, 1)
+            : [],
       }));
-      return res.json({ success: true, trends: enriched, sources: webSources });
+      return res.json({
+        success: true,
+        mode: 'search-plus-ai',
+        searchProviderLabel: searchRes?.providerLabel,
+        trends: enriched,
+        sources: webSources,
+      });
+    }
+
+    // Graceful fallback: if LLM output wasn't valid JSON but we have live search results, return them
+    if (directItems.length > 0) {
+      return res.json({
+        success: true,
+        mode: 'direct-web-search',
+        searchProviderLabel: searchRes?.providerLabel,
+        trends: directItems,
+        sources: webSources,
+      });
     }
 
     return res.status(502).json({
@@ -1064,30 +1221,129 @@ registerGitSyncRoutes(app);
 registerWeChatRoutes(app);
 
 // -------------------------------------------------------------
-// Dev & Production Server Routing
+// Dev, Production, Portable .exe & Electron Server Startup
 // -------------------------------------------------------------
-const PORT = Number(process.env.PORT) || 3000;
-const isProd = process.env.NODE_ENV === 'production';
+export interface StartServerOptions {
+  port?: number;
+  host?: string;
+  autoPort?: boolean;
+  openBrowser?: boolean;
+}
 
-async function startServer() {
-  if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(__dirname, 'dist/index.html'));
-    });
+function openUrlInSystemBrowser(url: string) {
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(url)) return;
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn('cmd', ['/c', 'start', '', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = spawn('open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      const child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+  } catch {
+    // Non-fatal: user can open the printed URL manually
   }
+}
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server listening on http://localhost:${PORT}`);
+function listenWithFallback(
+  targetPort: number,
+  host: string,
+  autoPort: boolean,
+  maxTries = 25
+): Promise<{ server: http.Server; port: number }> {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    const tryListen = (port: number) => {
+      const srv = http.createServer(app);
+      srv.once('error', (err: any) => {
+        if (autoPort && (err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && attempt < maxTries) {
+          attempt++;
+          tryListen(port + 1);
+          return;
+        }
+        reject(err);
+      });
+      srv.once('listening', () => {
+        const addr = srv.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+        resolve({ server: srv, port: boundPort });
+      });
+      srv.listen(port, host);
+    };
+    tryListen(targetPort);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-});
+let routesFinalized = false;
+
+export async function startServer(options: StartServerOptions = {}) {
+  const packaged = isPackagedExecutable();
+  const isProd = process.env.NODE_ENV === 'production' || packaged;
+  const preferredPort = options.port ?? (Number(process.env.PORT) || 3000);
+  const host = options.host ?? process.env.HOST ?? (packaged ? '127.0.0.1' : '0.0.0.0');
+  const autoPort = options.autoPort ?? (packaged || process.env.AUTO_PORT === '1');
+  const shouldOpenBrowser =
+    options.openBrowser ??
+    (!isElectronRuntime() && (isPkgRuntime() || process.env.OPEN_BROWSER === '1'));
+
+  if (!routesFinalized) {
+    routesFinalized = true;
+    if (!isProd) {
+      const viteModuleName = 'vite';
+      const { createServer: createViteServer } = await import(viteModuleName);
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = getDistDir();
+      const indexHtmlPath = path.join(distDir, 'index.html');
+      if (!fs.existsSync(indexHtmlPath)) {
+        console.warn(`[Warning] Built frontend not found at ${indexHtmlPath}. Run "npm run build" first.`);
+      }
+      app.use(express.static(distDir, { maxAge: '1d' }));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(indexHtmlPath);
+      });
+    }
+  }
+
+  const { server, port } = await listenWithFallback(preferredPort, host, autoPort);
+  const displayHost = host === '0.0.0.0' ? 'localhost' : host;
+  const url = `http://${displayHost}:${port}`;
+
+  if (isPkgRuntime()) {
+    console.log('');
+    console.log('============================================================');
+    console.log('  万物皆可故事 · 公众号全流程创作工作台 (绿色便携版)');
+    console.log(`  访问地址: ${url}`);
+    console.log(`  数据目录: ${getLocalDataDir()}`);
+    console.log(`  配置文件: ${getEnvFilePath()}`);
+    console.log('  提示: 请保持此窗口开启，关闭窗口即停止本地服务');
+    console.log('============================================================');
+    console.log('');
+  } else {
+    console.log(`Server listening on ${url}`);
+  }
+
+  if (shouldOpenBrowser) {
+    setTimeout(() => openUrlInSystemBrowser(url), 450);
+  }
+
+  return { server, port, url };
+}
+
+if (!process.env.STORY_SERVER_NO_AUTOSTART) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exitCode = 1;
+  });
+}
