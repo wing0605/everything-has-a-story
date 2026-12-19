@@ -13,13 +13,15 @@ import {
   Server,
   GitBranch,
   Sparkles,
+  Send,
 } from 'lucide-react';
 
 export const Sidebar: React.FC<{
   onOpenApiConfig?: () => void;
   onOpenGitHubSync?: () => void;
   onOpenPersona?: () => void;
-}> = ({ onOpenApiConfig, onOpenGitHubSync, onOpenPersona }) => {
+  onOpenWeChatPush?: () => void;
+}> = ({ onOpenApiConfig, onOpenGitHubSync, onOpenPersona, onOpenWeChatPush }) => {
   const {
     currentProject,
     activeStep,
@@ -39,38 +41,38 @@ export const Sidebar: React.FC<{
   const steps = [
     {
       num: 1,
-      title: '热点捕手与风格改编',
-      subtitle: `${modeMeta.shortLabel} · 3视角`,
+      title: '选题定调与三问',
+      subtitle: `${modeMeta.shortLabel} · 热榜/3视角`,
       icon: Globe,
       isDone: !!currentProject.adaptation.selectedAngle,
     },
     {
       num: 2,
-      title: '成稿与公众号习作',
-      subtitle: `${draft.wordCount || 0}字 · 钩子呼吸感`,
+      title: '标题与黄金成稿',
+      subtitle: `${draft.wordCount || 0}字 · 前三行/节奏`,
       icon: Feather,
       isDone: (draft.wordCount || 0) >= 300,
     },
     {
       num: 3,
-      title: '封面与内文插图',
-      subtitle: `${generatedCount}/${illustrations.length} 张 · 2.35:1`,
+      title: '封面与双比例配图',
+      subtitle: `${generatedCount}/${illustrations.length} 张 · 2.35:1 + 1:1`,
       icon: ImageIcon,
       isDone: generatedCount > 0,
     },
     {
       num: 4,
-      title: '微信公众号排版',
-      subtitle: '3主题 · 手机拟真预览',
+      title: '排版与多场景预览',
+      subtitle: '正文 / 信息流 / 转发卡',
       icon: Layout,
       isDone: true,
     },
     {
       num: 5,
-      title: '发布体检与归档',
-      subtitle: '标题公式 · 打包导出',
+      title: '推草稿箱与发布复盘',
+      subtitle: currentProject.wechatDraft?.mediaId ? '已同步微信草稿箱' : '直推草稿 · 48h复盘',
       icon: PackageCheck,
-      isDone: !!currentProject.publishAudit,
+      isDone: !!currentProject.wechatDraft?.mediaId || !!currentProject.publishAudit,
     },
   ];
 
@@ -145,8 +147,30 @@ export const Sidebar: React.FC<{
         })}
       </nav>
 
-      {/* Persona, Engine & (Pro) Git Quick Triggers */}
+      {/* WeChat Draft Box Direct Push, Persona, Engine & (Pro) Git Quick Triggers */}
       <div className="space-y-2">
+        {onOpenWeChatPush && (
+          <button
+            onClick={onOpenWeChatPush}
+            className="w-full px-3.5 py-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/70 hover:border-emerald-500 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold text-emerald-900 dark:text-emerald-200">
+              <span className="flex items-center gap-1.5">
+                <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>微信草稿箱直推</span>
+              </span>
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {currentProject.wechatDraft?.mediaId ? '覆盖更新' : '一键推送'}
+              </span>
+            </div>
+            <div className="text-2xs text-emerald-800/75 dark:text-emerald-300/75 font-mono truncate">
+              {currentProject.wechatDraft?.lastPushedAt
+                ? `已同步 · ${currentProject.wechatDraft.lastPushedAt}`
+                : '自动转存封面与正文插图'}
+            </div>
+          </button>
+        )}
+
         {onOpenPersona && (
           <button
             onClick={onOpenPersona}

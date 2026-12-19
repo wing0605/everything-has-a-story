@@ -46,7 +46,12 @@ interface StoryContextType {
   setActiveStep: (step: number) => void;
   setStyleMode: (mode: StoryStyleMode) => void;
   updateProject: (updater: (prev: StoryProject) => StoryProject) => void;
-  createNewProject: (title?: string, mode?: StoryStyleMode) => void;
+  createNewProject: (
+    title?: string,
+    mode?: StoryStyleMode,
+    initialPatch?: Partial<StoryProject>,
+    initialStep?: number
+  ) => void;
   switchProject: (projectId: string) => void;
   deleteProject: (projectId: string) => void;
   exportProjectJson: () => void;
@@ -682,11 +687,17 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   };
 
-  const createNewProject = (customTitle?: string, mode?: StoryStyleMode) => {
+  const createNewProject = (
+    customTitle?: string,
+    mode?: StoryStyleMode,
+    initialPatch?: Partial<StoryProject>,
+    initialStep?: number
+  ) => {
     const targetMode: StoryStyleMode =
       mode || localAccount?.preferredMode || currentProject.styleMode || 'urban_realism';
     const modeMeta = STYLE_MODES[targetMode];
     const nowMs = Date.now();
+    const targetStep = initialStep || initialPatch?.currentStep || 1;
     const newProj: StoryProject = {
       ...DEFAULT_PROJECT,
       id: `project-${nowMs}`,
@@ -703,17 +714,19 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         minute: '2-digit',
       }),
       updatedAtMs: nowMs,
-      currentStep: 1,
+      currentStep: targetStep,
       styleMode: targetMode,
       trendSource: {
         mode: 'search',
         category: modeMeta.categories[0]?.id || 'social',
         selectedTrend: undefined,
         manualText: '',
+        ...(initialPatch?.trendSource || {}),
       },
       adaptation: {
         selectedAngle: undefined,
         allAngles: [],
+        ...(initialPatch?.adaptation || {}),
       },
       storyDraft: {
         title: customTitle || `未命名${modeMeta.shortLabel}`,
@@ -722,19 +735,23 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         content: '',
         wordCount: 0,
         readingTimeMinutes: 0,
+        ...(initialPatch?.storyDraft || {}),
       },
-      illustrations: [],
+      illustrations: initialPatch?.illustrations || [],
       layoutSettings: {
         ...DEFAULT_PROJECT.layoutSettings,
         authorName: localAccount?.defaultAuthorName || DEFAULT_PROJECT.layoutSettings.authorName,
         accountName: localAccount?.defaultWeChatAccount || DEFAULT_PROJECT.layoutSettings.accountName,
+        ...(initialPatch?.layoutSettings || {}),
       },
-      publishAudit: undefined,
+      publishAudit: initialPatch?.publishAudit,
+      wechatDraft: initialPatch?.wechatDraft,
+      postPublishReview: initialPatch?.postPublishReview,
     };
 
     setProjects((prev) => [newProj, ...prev]);
     setCurrentId(newProj.id);
-    setActiveStepState(1);
+    setActiveStepState(targetStep);
     scheduleLocalDiskSave(newProj.id);
   };
 

@@ -1,7 +1,13 @@
 import React, { useState, useMemo } from 'react';
 import { useStory } from '../../context/StoryContext';
-import { WeChatTheme } from '../../types/story';
-import { generateWeChatInlineHtml, parseMarkdownBlocks } from '../../utils/wechatHtmlGenerator';
+import {
+  generateWeChatInlineHtml,
+  parseMarkdownBlocks,
+  WECHAT_THEME_LIST,
+  WeChatThemeCategory,
+  recommendThemeForStyleMode,
+} from '../../utils/wechatHtmlGenerator';
+import { withBasePath } from '../../utils/assetUrl';
 import {
   Copy,
   Check,
@@ -15,38 +21,51 @@ import {
   Type,
   Image as ImageIcon,
   Info,
+  Send,
+  Smartphone,
+  LayoutList,
+  MessageSquareShare,
+  Sparkles,
 } from 'lucide-react';
 
-export const Module4WeChatStyler: React.FC = () => {
+const THEME_CATEGORY_TABS: { id: 'all' | WeChatThemeCategory; label: string }[] = [
+  { id: 'all', label: '全部 8 款' },
+  { id: 'story', label: '故事随笔' },
+  { id: 'guide', label: '干货专栏' },
+  { id: 'tech_finance', label: '科技财经' },
+  { id: 'classic_emotion', label: '国风情感' },
+];
+
+export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = ({
+  onOpenWeChatPush,
+}) => {
   const { currentProject, updateProject, setActiveStep } = useStory();
   const settings = currentProject.layoutSettings;
   const draft = currentProject.storyDraft;
   const illustrations = currentProject.illustrations || [];
 
   const [leftTab, setLeftTab] = useState<'theme' | 'params' | 'images'>('theme');
+  const [themeCategory, setThemeCategory] = useState<'all' | WeChatThemeCategory>('all');
+  const [previewScene, setPreviewScene] = useState<'article' | 'feed' | 'share'>('article');
   const [copySuccess, setCopySuccess] = useState(false);
   const [copyHtmlCode, setCopyHtmlCode] = useState(false);
 
-  const themeOptions: { id: WeChatTheme; name: string; desc: string; swatch: string }[] = [
-    {
-      id: 'warm-paper',
-      name: '深夜暖黄纸质书风',
-      desc: '仿手工纸与古籍书页，温润耐看，适合故事长篇阅读',
-      swatch: '#B45309',
-    },
-    {
-      id: 'magazine-mono',
-      name: '杂志极简黑灰风',
-      desc: '现代独立杂志排版，黑白对比克制，适合AI教程与理财专栏',
-      swatch: '#111111',
-    },
-    {
-      id: 'literary-clean',
-      name: '清新文艺留白风',
-      desc: '开阔行间距与青黛点缀，适合修仙、微奇幻与随笔',
-      swatch: '#0F766E',
-    },
-  ];
+  const coverImgUrl = illustrations.find((i) => i.type === 'cover' && i.generatedImageUrl)?.generatedImageUrl;
+  const coverFocusY = currentProject.wechatDraft?.coverFocusY || 'center';
+  const focusPosClass =
+    coverFocusY === 'top' ? 'object-top' : coverFocusY === 'bottom' ? 'object-bottom' : 'object-center';
+  const previewDigest =
+    currentProject.publishAudit?.digest ||
+    (draft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 68);
+
+  const recommendedTheme = recommendThemeForStyleMode(currentProject.styleMode);
+  const visibleThemes = useMemo(
+    () =>
+      themeCategory === 'all'
+        ? WECHAT_THEME_LIST
+        : WECHAT_THEME_LIST.filter((t) => t.category === themeCategory),
+    [themeCategory]
+  );
 
   // Single source of truth: phone preview renders the exact same inline HTML exported to WeChat
   const generatedHtml = useMemo(
@@ -117,10 +136,20 @@ export const Module4WeChatStyler: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onOpenWeChatPush && (
+            <button
+              onClick={onOpenWeChatPush}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{currentProject.wechatDraft?.mediaId ? '更新微信草稿' : '推送微信草稿箱'}</span>
+            </button>
+          )}
+
           <button
             onClick={handleCopyRichText}
-            className="flex items-center gap-1.5 px-4 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors whitespace-nowrap"
           >
             {copySuccess ? (
               <>
@@ -135,16 +164,16 @@ export const Module4WeChatStyler: React.FC = () => {
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>一键复制微信富文本</span>
+                <span>复制富文本</span>
               </>
             )}
           </button>
 
           <button
             onClick={() => setActiveStep(5)}
-            className="px-4 py-1.5 bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="px-3.5 py-1.5 bg-stone-900 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
-            <span>发布体检</span>
+            <span>推草稿与发布</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -195,31 +224,107 @@ export const Module4WeChatStyler: React.FC = () => {
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {leftTab === 'theme' && (
               <>
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-stone-700 dark:text-stone-300">排版主题风格</div>
-                  {themeOptions.map((th) => {
-                    const isSelected = settings.theme === th.id;
-                    return (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                      排版主题风格（8 款差异化小标题与引用样式）
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThemeCategory('all');
+                        updateSetting('theme', recommendedTheme);
+                      }}
+                      className="inline-flex items-center gap-1 text-2xs font-medium text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>按当前文体推荐</span>
+                    </button>
+                  </div>
+
+                  {/* Category Filter Strip */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {THEME_CATEGORY_TABS.map((cat) => (
                       <button
-                        key={th.id}
-                        onClick={() => updateSetting('theme', th.id)}
-                        className={`w-full p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
-                          isSelected
-                            ? 'border-amber-600 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-600/20'
-                            : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 bg-stone-50/40 dark:bg-stone-800/40'
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setThemeCategory(cat.id)}
+                        className={`px-2.5 py-1 text-2xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                          themeCategory === cat.id
+                            ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
+                            : 'bg-stone-50 dark:bg-stone-800/60 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:border-stone-300'
                         }`}
                       >
-                        <span
-                          className="w-4 h-4 rounded-full shrink-0 mt-0.5 border border-black/10"
-                          style={{ backgroundColor: th.swatch }}
-                        />
-                        <div>
-                          <div className="text-xs font-bold text-stone-900 dark:text-stone-100">{th.name}</div>
-                          <p className="mt-0.5 text-2xs text-stone-500 dark:text-stone-400">{th.desc}</p>
-                        </div>
+                        {cat.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+
+                  {/* 2-Column Visual Swatch Gallery */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {visibleThemes.map((th) => {
+                      const isSelected = settings.theme === th.id;
+                      const isRecommended = recommendedTheme === th.id;
+                      return (
+                        <button
+                          key={th.id}
+                          type="button"
+                          onClick={() => updateSetting('theme', th.id)}
+                          className={`p-2.5 rounded-xl border text-left transition-all flex flex-col gap-2 ${
+                            isSelected
+                              ? 'border-amber-600 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-600/25'
+                              : 'border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700 bg-white dark:bg-stone-900'
+                          }`}
+                        >
+                          {/* Mini Paper & Heading Specimen */}
+                          <div
+                            className="w-full rounded-lg border border-black/5 px-2.5 py-2 flex items-center justify-between gap-2"
+                            style={{ backgroundColor: th.containerBg }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-1 h-4 rounded-xs shrink-0"
+                                style={{ backgroundColor: th.primaryAccent }}
+                              />
+                              <span
+                                className="text-xs font-bold truncate"
+                                style={{
+                                  color: th.primaryAccent,
+                                  fontFamily: th.fontFamily,
+                                }}
+                              >
+                                {th.name}
+                              </span>
+                            </div>
+                            <span
+                              className="text-2xs font-semibold shrink-0 px-1.5 py-0.5 rounded"
+                              style={{
+                                backgroundColor: th.quoteBg,
+                                color: th.primaryAccent,
+                                fontFamily: th.fontFamily,
+                              }}
+                            >
+                              {th.isSerif ? '衬线 Aa' : '黑体 Aa'}
+                            </span>
+                          </div>
+
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-stone-500 dark:text-stone-400">
+                              <span className="truncate">{th.styleHint}</span>
+                              {isRecommended && (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium shrink-0">
+                                  推荐
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-stone-600 dark:text-stone-400 line-clamp-2 leading-snug">
+                              {th.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-stone-800">
@@ -272,11 +377,13 @@ export const Module4WeChatStyler: React.FC = () => {
               <>
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-stone-700 dark:text-stone-300 block">章节分割线样式</span>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {([
                       { id: 'hairline', label: '极细实线' },
                       { id: 'asterisk', label: '星号 * * *' },
                       { id: 'diamond', label: '菱形 ◆ ◆ ◆' },
+                      { id: 'dots', label: '三点 · · ·' },
+                      { id: 'wave', label: '波浪 〰' },
                       { id: 'none', label: '不加分割' },
                     ] as const).map((div) => (
                       <button
@@ -394,9 +501,49 @@ export const Module4WeChatStyler: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Preview (7 cols): Exact WYSIWYG Phone Frame */}
-        <div className="lg:col-span-7 flex items-center justify-center min-h-[540px] lg:min-h-0 lg:h-full overflow-hidden">
-          <div className="w-full max-w-[388px] h-full max-h-[680px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
+        {/* Right Preview (7 cols): Multi-Scene Real WeChat Preview */}
+        <div className="lg:col-span-7 flex flex-col items-center justify-start gap-2.5 min-h-[540px] lg:min-h-0 lg:h-full overflow-hidden">
+          {/* 3-Scene Switcher */}
+          <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewScene('article')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                previewScene === 'article'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>文章正文页</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewScene('feed')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                previewScene === 'feed'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span>订阅号信息流 (2.35:1)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewScene('share')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                previewScene === 'share'
+                  ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900'
+                  : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+              }`}
+            >
+              <MessageSquareShare className="w-3.5 h-3.5" />
+              <span>好友转发卡片 (1:1)</span>
+            </button>
+          </div>
+
+          <div className="w-full max-w-[388px] flex-1 min-h-0 max-h-[640px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
             <div className="w-full flex-1 min-h-0 rounded-[32px] overflow-hidden bg-white text-stone-900 border border-stone-200 flex flex-col">
               <div className="bg-white/95 px-5 pt-2.5 pb-1 flex items-center justify-between text-2xs font-semibold text-stone-800 shrink-0">
                 <span>09:41</span>
@@ -407,32 +554,124 @@ export const Module4WeChatStyler: React.FC = () => {
               <div className="bg-stone-50/95 px-4 py-1.5 border-b border-stone-200 flex items-center justify-between text-xs text-stone-800 shrink-0">
                 <div className="flex items-center gap-1">
                   <ChevronLeft className="w-4 h-4" />
-                  <span className="font-medium text-2xs">微信</span>
+                  <span className="font-medium text-2xs">
+                    {previewScene === 'feed' ? '订阅号消息' : previewScene === 'share' ? '微信聊天' : '微信'}
+                  </span>
                 </div>
                 <div className="font-medium truncate max-w-[150px] text-xs">
-                  {settings.accountName || '市井小说家'}
+                  {previewScene === 'feed'
+                    ? '订阅号'
+                    : previewScene === 'share'
+                    ? '核心读者群'
+                    : settings.accountName || '市井小说家'}
                 </div>
                 <MoreHorizontal className="w-4 h-4 text-stone-600" />
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto bg-white">
-                <div dangerouslySetInnerHTML={{ __html: generatedHtml }} />
+              {previewScene === 'article' && (
+                <div className="flex-1 min-h-0 overflow-y-auto bg-white">
+                  <div dangerouslySetInnerHTML={{ __html: generatedHtml }} />
 
-                <div className="px-5 pt-3 pb-4 flex items-center justify-between text-2xs text-stone-400 border-t border-stone-100">
-                  <span>阅读 10万+</span>
-                  <div className="flex items-center gap-3">
-                    <span className="flex items-center gap-1">
-                      <ThumbsUp className="w-3 h-3" />
-                      2384
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Heart className="w-3 h-3" />
-                      920
-                    </span>
-                    <Share2 className="w-3 h-3" />
+                  <div className="px-5 pt-3 pb-4 flex items-center justify-between text-2xs text-stone-400 border-t border-stone-100">
+                    <span>阅读 10万+</span>
+                    <div className="flex items-center gap-3">
+                      <span className="flex items-center gap-1">
+                        <ThumbsUp className="w-3 h-3" />
+                        2384
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <Heart className="w-3 h-3" />
+                        920
+                      </span>
+                      <Share2 className="w-3 h-3" />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
+
+              {previewScene === 'feed' && (
+                <div className="flex-1 min-h-0 overflow-y-auto bg-[#EDEDED] p-3 space-y-3">
+                  <div className="text-center text-[10px] text-stone-400">晚上 20:30</div>
+                  <div className="bg-white rounded-xl overflow-hidden shadow-xs border border-stone-200/80">
+                    <div className="px-3 py-2 flex items-center justify-between border-b border-stone-100">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-amber-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {(settings.accountName || '公').slice(0, 1)}
+                        </div>
+                        <span className="text-xs font-semibold text-stone-800 truncate">
+                          {settings.accountName || '市井小说家'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-stone-400">刚刚</span>
+                    </div>
+                    <div className="relative w-full aspect-[2.35/1] bg-stone-200 overflow-hidden">
+                      {coverImgUrl ? (
+                        <img
+                          src={withBasePath(coverImgUrl)}
+                          alt="2.35:1 头条封面"
+                          className={`w-full h-full object-cover ${focusPosClass}`}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xs text-stone-400">
+                          尚未生成封面图（前往第 3 步生成）
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pt-6 pb-2.5">
+                        <h4 className="text-white text-sm font-semibold leading-snug line-clamp-2">
+                          {draft.title || currentProject.title}
+                        </h4>
+                      </div>
+                    </div>
+                    <div className="px-3 py-2 text-[11px] text-stone-500 flex items-center justify-between">
+                      <span>检验重点：标题是否两行内完整、主体未被遮挡</span>
+                      <span className="font-mono text-stone-400">2.35:1</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {previewScene === 'share' && (
+                <div className="flex-1 min-h-0 overflow-y-auto bg-[#EDEDED] p-3.5 space-y-4">
+                  <div className="text-center text-[10px] text-stone-400">20:32</div>
+                  <div className="flex items-start justify-end gap-2">
+                    <div className="w-[248px] bg-white rounded-lg p-3 shadow-xs border border-stone-200/70 space-y-2">
+                      <div className="text-[13px] font-semibold text-stone-900 leading-snug line-clamp-2">
+                        {draft.title || currentProject.title}
+                      </div>
+                      <div className="flex items-start gap-2.5">
+                        <p className="flex-1 text-[11px] text-stone-500 leading-relaxed line-clamp-3">
+                          {previewDigest || '在发布体检或推送弹窗中填写 120 字摘要，提升好友点击欲望。'}
+                        </p>
+                        <div className="w-12 h-12 rounded bg-stone-200 overflow-hidden shrink-0">
+                          {coverImgUrl ? (
+                            <img
+                              src={withBasePath(coverImgUrl)}
+                              alt="1:1 转发缩略图"
+                              className={`w-full h-full object-cover ${focusPosClass}`}
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[9px] text-stone-400">
+                              1:1
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="pt-1.5 border-t border-stone-100 flex items-center gap-1.5 text-[10px] text-stone-400">
+                        <span className="w-3.5 h-3.5 rounded-full bg-amber-600/90 text-white flex items-center justify-center text-[8px] font-bold">
+                          {(settings.accountName || '公').slice(0, 1)}
+                        </span>
+                        <span className="truncate">{settings.accountName || '市井小说家'}</span>
+                      </div>
+                    </div>
+                    <div className="w-8 h-8 rounded-md bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                      我
+                    </div>
+                  </div>
+                  <p className="text-center text-[11px] text-stone-500 px-3">
+                    转发卡片决定朋友圈与社群二次传播打开率：检查标题前 16 字与摘要钩子是否清晰。
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         </div>

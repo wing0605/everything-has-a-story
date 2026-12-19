@@ -44,11 +44,11 @@ export const Header: React.FC<{
   } = useStory();
 
   const navSteps = [
-    { step: 1, label: '01 热点改编' },
-    { step: 2, label: '02 故事打磨' },
-    { step: 3, label: '03 封面插图' },
-    { step: 4, label: '04 微信排版' },
-    { step: 5, label: '05 发布归档' },
+    { step: 1, label: '01 选题定调' },
+    { step: 2, label: '02 标题成稿' },
+    { step: 3, label: '03 封面配图' },
+    { step: 4, label: '04 排版预览' },
+    { step: 5, label: '05 推草稿发布' },
   ];
 
   return (

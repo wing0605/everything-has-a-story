@@ -532,9 +532,13 @@ export const Module2StoryWriter: React.FC = () => {
               className="w-full pl-3 pr-14 py-1.5 text-sm font-editorial-serif font-bold bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
             />
             <span
-              title="微信公众号标题硬上限为 32 字"
+              title="微信公众号标题上限 32 字，推荐控制在 24 字以内避免手机折叠"
               className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs font-mono tabular-nums ${
-                title.trim().length > 32 ? 'text-rose-600 font-bold' : 'text-stone-400'
+                title.trim().length > 32
+                  ? 'text-rose-600 font-bold'
+                  : title.trim().length > 24
+                  ? 'text-amber-600 font-semibold'
+                  : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >
               {title.trim().length}/32
@@ -992,6 +996,20 @@ export const Module2StoryWriter: React.FC = () => {
                 <Clock className="w-3.5 h-3.5" />
                 <span>约 {Math.max(1, Math.ceil(content.trim().length / 400))} 分钟</span>
               </span>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setLeftTab('craft')}
+                title="真实公众号打开后前 3 行决定完读率，建议首段 ≤ 85 字"
+                className={`font-mono tabular-nums hover:underline ${
+                  breathabilityStats.firstParaLen > 0 && breathabilityStats.firstParaLen <= 85
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-amber-700 dark:text-amber-400 font-medium'
+                }`}
+              >
+                首段 {breathabilityStats.firstParaLen}字
+                {breathabilityStats.firstParaLen > 85 ? '(精简黄金三行)' : ''}
+              </button>
               {breathabilityStats.longParagraphCount > 0 && (
                 <>
                   <span>·</span>

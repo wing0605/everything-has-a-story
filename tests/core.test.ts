@@ -7,12 +7,20 @@ import { getModeGuidelines, formatPersonaPrompt } from '../server/prompts/styleM
 import {
   parseMarkdownBlocks,
   generateWeChatInlineHtml,
+  WECHAT_THEME_LIST,
+  recommendThemeForStyleMode,
 } from '../src/utils/wechatHtmlGenerator.js';
 import {
   scanWeChatSensitiveWords,
   checkWeChatHardLimits,
 } from '../src/utils/sensitiveWordScanner.js';
 import { DEFAULT_PROJECT } from '../src/data/defaultData.js';
+import {
+  computeWeChatCropCoords,
+  sanitizeWeChatHtml,
+  assertSafeRemoteImageUrl,
+  extractWhitelistIpFromError,
+} from '../server/services/wechatApi.js';
 
 test('extractJsonFromText parses plain, fenced, and embedded JSON', () => {
   assert.deepEqual(extractJsonFromText('{"ok": true}'), { ok: true });
@@ -120,3 +128,70 @@ test('beginner style modes and persona prompt formatting work properly', () => {
   assert.ok(personaStr.includes('普通上班族'));
   assert.equal(formatPersonaPrompt({ identity: '测试', enabled: false }), '');
 });
+
+test('WeChat Draft Box helpers compute valid crops, sanitize HTML, block private URLs, and parse 40164 IP', () => {
+  const cropCenter = computeWeChatCropCoords('16:9', 'center');
+  assert.match(cropCenter.pic_crop_235_1, /^0_0\.\d+_1_0\.\d+$/);
+  assert.match(cropCenter.pic_crop_1_1, /^0\.\d+_0_0\.\d+_1$/);
+
+  const cropTop = computeWeChatCropCoords('16:9', 'top');
+  assert.ok(cropTop.pic_crop_235_1.startsWith('0_0_1_'));
+
+  const cropNative = computeWeChatCropCoords('2.35:1', 'center');
+  assert.equal(cropNative.pic_crop_235_1, '0_0_1_1');
+
+  const cleaned = sanitizeWeChatHtml(
+    '<p onclick="alert(1)">Hello</p><script>evil()</script><iframe src="x"></iframe><a href="javascript:void(0)">x</a>'
+  );
+  assert.ok(!cleaned.includes('<script'));
+  assert.ok(!cleaned.includes('<iframe'));
+  assert.ok(!cleaned.includes('onclick='));
+  assert.ok(!cleaned.includes('javascript:'));
+
+  assert.equal(
+    assertSafeRemoteImageUrl('https://cdn.example.com/photo.jpg'),
+    'https://cdn.example.com/photo.jpg'
+  );
+  assert.throws(() => assertSafeRemoteImageUrl('http://127.0.0.1:8080/a.png'));
+  assert.throws(() => assertSafeRemoteImageUrl('http://169.254.169.254/latest/meta-data/'));
+  assert.throws(() => assertSafeRemoteImageUrl('http://192.168.1.5/img.jpg'));
+  assert.throws(() => assertSafeRemoteImageUrl('file:///etc/passwd'));
+
+  assert.equal(
+    extractWhitelistIpFromError('invalid ip 203.0.113.42 ipv6 ::ffff:203.0.113.42, not in whitelist'),
+    '203.0.113.42'
+  );
+  assert.equal(extractWhitelistIpFromError('ok'), null);
+});
+
+test('generateWeChatInlineHtml with forWeChatApi omits duplicate in-body H1 title', () => {
+  const withHeader = generateWeChatInlineHtml(DEFAULT_PROJECT);
+  const forApi = generateWeChatInlineHtml(DEFAULT_PROJECT, { forWeChatApi: true });
+  assert.ok(withHeader.includes('<h1 '), 'default preview should include H1 title');
+  assert.ok(!forApi.includes('<h1 '), 'forWeChatApi should omit duplicate H1 title');
+});
+
+test('all 8 WeChat themes and new divider styles render valid inline HTML', () => {
+  assert.equal(WECHAT_THEME_LIST.length, 8);
+  for (const theme of WECHAT_THEME_LIST) {
+    const html = generateWeChatInlineHtml({
+      ...DEFAULT_PROJECT,
+      layoutSettings: {
+        ...DEFAULT_PROJECT.layoutSettings,
+        theme: theme.id,
+        dividerStyle: 'dots',
+      },
+      storyDraft: {
+        ...DEFAULT_PROJECT.storyDraft,
+        content: '### 小节标题\n\n> 一句引用金句\n\n普通正文段落。\n\n---\n\n第二段正文。',
+      },
+    });
+    assert.ok(html.includes(theme.primaryAccent), `theme ${theme.id} should include accent ${theme.primaryAccent}`);
+    assert.ok(html.includes('· · ·'), `theme ${theme.id} should render dots divider`);
+  }
+  assert.equal(recommendThemeForStyleMode('ai_tutorial'), 'tech-slate');
+  assert.equal(recommendThemeForStyleMode('finance'), 'finance-navy');
+  assert.equal(recommendThemeForStyleMode('xianxia'), 'cinnabar-ink');
+});
+
+

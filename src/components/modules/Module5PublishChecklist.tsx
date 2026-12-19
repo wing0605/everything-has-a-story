@@ -25,22 +25,40 @@ import {
   Send,
   Hash,
   Search,
-  X,
   ExternalLink,
   Download,
   Sparkles,
+  Clock,
+  BarChart3,
 } from 'lucide-react';
 import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
 
-export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }> = ({
-  onOpenGitHubSync,
-}) => {
+const GOLDEN_WINDOWS = [
+  { id: 'morning', label: '早通勤 07:30-08:30', hint: '职场 / 资讯 / 认知类' },
+  { id: 'noon', label: '午休 12:00-13:00', hint: '轻故事 / 干货工具类' },
+  { id: 'evening', label: '晚间主峰 20:00-21:30', hint: '全品类黄金主时段' },
+  { id: 'late', label: '深夜 22:00-23:00', hint: '情感随笔 / 深度长文' },
+];
+
+const COLD_START_ITEMS = [
+  { id: 'phone_preview', label: '微信后台「发送预览到手机」实机核对换行与封面' },
+  { id: 'original_claim', label: '勾选原创声明、赞赏与文末合集标签' },
+  { id: 'pin_comment', label: '发布后 5 分钟内自留首条引导评论并置顶' },
+  { id: 'seed_share', label: '发布后 15 分钟内分发至朋友圈与核心读者群' },
+];
+
+export const Module5PublishChecklist: React.FC<{
+  onOpenGitHubSync?: () => void;
+  onOpenWeChatPush?: () => void;
+}> = ({ onOpenGitHubSync, onOpenWeChatPush }) => {
   const { currentProject, updateProject, exportProjectJson, apiConfig, isProMode } = useStory();
   const currentMode = currentProject.styleMode || 'urban_realism';
   const modeMeta = STYLE_MODES[currentMode];
   const draft = currentProject.storyDraft;
   const audit = currentProject.publishAudit;
   const settings = currentProject.layoutSettings;
+  const wechatDraft = currentProject.wechatDraft;
+  const review = currentProject.postPublishReview || {};
 
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
@@ -100,22 +118,39 @@ export const Module5PublishChecklist: React.FC<{ onOpenGitHubSync?: () => void }
     markDone('cover');
   };
 
-  // WeChat Draft Box Push Modal state
-  const [showWeChatModal, setShowWeChatModal] = useState(false);
+  // Live server-side WeChat env readiness check
   const [weChatEnvConfigured, setWeChatEnvConfigured] = useState(false);
-  const [weChatAppId, setWeChatAppId] = useState('');
-  const [weChatAppSecret, setWeChatAppSecret] = useState('');
-  const [needOpenComment, setNeedOpenComment] = useState(true);
-  const [onlyFansCanComment, setOnlyFansCanComment] = useState(false);
-  const [isPushingWeChat, setIsPushingWeChat] = useState(false);
-  const [weChatFeedback, setWeChatFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [weChatMaskedAppId, setWeChatMaskedAppId] = useState('');
 
   useEffect(() => {
     fetch('/api/wechat/status')
       .then((r) => r.json())
-      .then((d) => setWeChatEnvConfigured(Boolean(d?.configured)))
+      .then((d) => {
+        setWeChatEnvConfigured(Boolean(d?.configured));
+        setWeChatMaskedAppId(d?.maskedAppId || '');
+      })
       .catch(() => {});
   }, []);
+
+  const updateReview = (patch: Partial<NonNullable<typeof currentProject.postPublishReview>>) => {
+    updateProject((prev) => ({
+      ...prev,
+      postPublishReview: {
+        ...(prev.postPublishReview || {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const toggleColdStart = (id: string) => {
+    const currentChecks = review.coldStartChecks || {};
+    updateReview({
+      coldStartChecks: {
+        ...currentChecks,
+        [id]: !currentChecks[id],
+      },
+    });
+  };
 
   const sensitiveHits = useMemo(
     () => scanWeChatSensitiveWords(`${draft.title}\n${audit?.digest || ''}\n${draft.content}`),
@@ -289,51 +324,6 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
     }
   };
 
-  const handlePushWeChatDraft = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const coverImg = (currentProject.illustrations || []).find(
-      (i) => i.type === 'cover' && i.generatedImageUrl
-    )?.generatedImageUrl;
-
-    if (!coverImg) {
-      setWeChatFeedback({
-        ok: false,
-        msg: '请先在模块 03 生成或上传封面图（微信草稿箱 API 要求必须包含封面图）。',
-      });
-      return;
-    }
-
-    setIsPushingWeChat(true);
-    setWeChatFeedback(null);
-    try {
-      const res = await fetch('/api/wechat/push-draft', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          appId: weChatAppId.trim() || undefined,
-          appSecret: weChatAppSecret.trim() || undefined,
-          title: draft.title || currentProject.title,
-          author: settings.authorName || '',
-          digest: audit?.digest || '',
-          htmlContent: generateWeChatInlineHtml(currentProject),
-          coverImageUrl: coverImg,
-          needOpenComment: needOpenComment ? 1 : 0,
-          onlyFansCanComment: onlyFansCanComment ? 1 : 0,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setWeChatFeedback({ ok: true, msg: data.message || '推送微信公众号草稿箱成功！' });
-      } else {
-        setWeChatFeedback({ ok: false, msg: data.error || '推送失败' });
-      }
-    } catch (err: any) {
-      setWeChatFeedback({ ok: false, msg: err?.message || '网络请求异常' });
-    } finally {
-      setIsPushingWeChat(false);
-    }
-  };
-
   return (
     <div className="flex flex-col gap-3 lg:h-full min-h-0">
       {/* Compact Top Bar */}
@@ -348,6 +338,16 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onOpenWeChatPush && (
+            <button
+              onClick={onOpenWeChatPush}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{wechatDraft?.mediaId ? '覆盖更新微信草稿' : '一键推送微信草稿箱'}</span>
+            </button>
+          )}
+
           <button
             onClick={handleRunAudit}
             disabled={isAuditing}
@@ -356,19 +356,6 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             <RotateCw className={`w-3.5 h-3.5 ${isAuditing ? 'animate-spin' : ''}`} />
             <span>{isAuditing ? '体检中...' : '生成/刷新发布体检'}</span>
           </button>
-
-          {isProMode && (
-            <button
-              onClick={() => {
-                setWeChatFeedback(null);
-                setShowWeChatModal(true);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>认证号直推草稿箱</span>
-            </button>
-          )}
 
           {isProMode && onOpenGitHubSync && (
             <button
@@ -400,6 +387,53 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
 
       {/* Scrollable Inner Workspace */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+        {/* Primary Action Hero: One-Click WeChat Draft Box Sync */}
+        <div className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/60 rounded-xl p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Send className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="font-bold text-emerald-950 dark:text-emerald-200">
+                微信公众号草稿箱一键直推
+              </span>
+              <span className="text-emerald-300 dark:text-emerald-800">·</span>
+              <span className="font-mono text-2xs text-emerald-800 dark:text-emerald-300">
+                {weChatEnvConfigured
+                  ? `服务端已配置 (${weChatMaskedAppId})`
+                  : '待在 .env 配置公众号凭证'}
+              </span>
+            </div>
+            <p className="text-2xs text-emerald-900/80 dark:text-emerald-300/80 leading-relaxed">
+              {wechatDraft?.mediaId
+                ? `已关联草稿 media_id: ${wechatDraft.mediaId}${wechatDraft.lastPushedAt ? ` · 最近同步于 ${wechatDraft.lastPushedAt}` : ''}。修改正文或封面后可直接覆盖更新，不产生重复草稿。`
+                : '自动上传 2.35:1/1:1 封面永久素材、将正文所有插图转存微信图床并写入官方草稿箱，推送后直接去微信后台手机预览并群发。'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {wechatDraft?.mediaId && (
+              <a
+                href="https://mp.weixin.qq.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-stone-900 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-medium inline-flex items-center gap-1 hover:bg-emerald-50 whitespace-nowrap"
+              >
+                <span>去公众号后台预览</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+            {onOpenWeChatPush && (
+              <button
+                type="button"
+                onClick={onOpenWeChatPush}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{wechatDraft?.mediaId ? '打开推送面板 / 覆盖更新' : '配置并推送草稿箱'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Beginner 4-Step Guided WeChat Publish Checklist */}
         <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 rounded-xl p-4 shadow-2xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -820,128 +854,137 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             </button>
           </div>
         </div>
-      </div>
 
-      {/* WeChat Official Account Draft Box Push Modal */}
-      {showWeChatModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
-              <div>
-                <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 font-editorial-serif flex items-center gap-2">
-                  <Send className="w-4 h-4 text-emerald-600" />
-                  <span>一键推送至微信公众号草稿箱</span>
-                </h3>
-                <p className="text-2xs text-stone-500 mt-1">
-                  自动上传封面永久素材与正文内插图（解决 Base64 粘贴丢失问题），直接写入微信后台「草稿箱」。
-                </p>
+        {/* Real WeChat SOP: Post-Publish Cold Start & 48h Data Review */}
+        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-100 dark:border-stone-800">
+            <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+              <BarChart3 className="w-4 h-4 text-amber-600" />
+              <span>发布黄金时段、15 分钟冷启动与 48 小时复盘记录</span>
+            </h3>
+            <span className="text-2xs text-stone-400">
+              真实公众号 SOP 闭环 · 数据随文章草稿自动保存
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Golden Window + Cold Start Checklist */}
+            <div className="lg:col-span-6 space-y-3">
+              <div className="space-y-1.5">
+                <div className="text-2xs font-semibold text-stone-600 dark:text-stone-400 flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-amber-600" />
+                  <span>计划群发时段</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {GOLDEN_WINDOWS.map((win) => {
+                    const selected = (review.publishWindow || 'evening') === win.id;
+                    return (
+                      <button
+                        key={win.id}
+                        type="button"
+                        onClick={() => updateReview({ publishWindow: win.id })}
+                        className={`p-2 rounded-lg border text-left transition-colors ${
+                          selected
+                            ? 'border-amber-600 bg-amber-50/70 dark:bg-amber-950/30'
+                            : 'border-stone-200 dark:border-stone-800 hover:border-stone-300'
+                        }`}
+                      >
+                        <div className="text-2xs font-semibold text-stone-900 dark:text-stone-100">
+                          {win.label}
+                        </div>
+                        <div className="text-[10px] text-stone-500">{win.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowWeChatModal(false)}
-                className="p-1 text-stone-400 hover:text-stone-700"
-              >
-                <X className="w-5 h-5" />
-              </button>
+
+              <div className="space-y-1.5">
+                <div className="text-2xs font-semibold text-stone-600 dark:text-stone-400">
+                  发布后 15 分钟冷启动动作
+                </div>
+                <div className="space-y-1.5">
+                  {COLD_START_ITEMS.map((item) => {
+                    const checked = Boolean(review.coldStartChecks?.[item.id]);
+                    return (
+                      <label
+                        key={item.id}
+                        className="flex items-center gap-2 text-xs text-stone-700 dark:text-stone-300 cursor-pointer select-none"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleColdStart(item.id)}
+                          className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span className={checked ? 'line-through text-stone-400' : ''}>
+                          {item.label}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
-            <form onSubmit={handlePushWeChatDraft} className="space-y-3">
-              {weChatEnvConfigured ? (
-                <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-2xs text-emerald-800 dark:text-emerald-300">
-                  已检测到服务端 .env 中的 WECHAT_APP_ID / WECHAT_APP_SECRET，可直接点击推送（下方输入框可留空，或临时覆盖）。
-                </div>
-              ) : (
-                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-2xs text-amber-800 dark:text-amber-300">
-                  需已认证公众号或测试号，并确保本机公网出口 IP 已加入微信公众平台「基本配置 → IP 白名单」。
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 48h Metrics Review */}
+            <div className="lg:col-span-6 space-y-2.5">
+              <div className="text-2xs font-semibold text-stone-600 dark:text-stone-400">
+                48 小时核心数据复盘（用于反哺下一篇选题）
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                    AppID {weChatEnvConfigured ? '（可选覆盖）' : '（必填）'}
-                  </label>
+                  <label className="text-[10px] text-stone-500 block mb-1">打开率</label>
                   <input
                     type="text"
-                    value={weChatAppId}
-                    onChange={(e) => setWeChatAppId(e.target.value)}
-                    placeholder="wx..."
-                    className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    placeholder="如 12.5%"
+                    value={review.openRate || ''}
+                    onChange={(e) => updateReview({ openRate: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300 block mb-1">
-                    AppSecret {weChatEnvConfigured ? '（可选覆盖）' : '（必填）'}
-                  </label>
+                  <label className="text-[10px] text-stone-500 block mb-1">完读率</label>
                   <input
-                    type="password"
-                    value={weChatAppSecret}
-                    onChange={(e) => setWeChatAppSecret(e.target.value)}
-                    placeholder="输入开发者密码"
-                    className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    type="text"
+                    placeholder="如 48%"
+                    value={review.completionRate || ''}
+                    onChange={(e) => updateReview({ completionRate: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-500 block mb-1">分享率</label>
+                  <input
+                    type="text"
+                    placeholder="如 3.2%"
+                    value={review.shareRate || ''}
+                    onChange={(e) => updateReview({ shareRate: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-stone-500 block mb-1">净增关注</label>
+                  <input
+                    type="text"
+                    placeholder="如 +36"
+                    value={review.newFollowers || ''}
+                    onChange={(e) => updateReview({ newFollowers: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
               </div>
-
-              <div className="flex items-center gap-5 text-xs text-stone-700 dark:text-stone-300 pt-1">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={needOpenComment}
-                    onChange={(e) => setNeedOpenComment(e.target.checked)}
-                    className="accent-emerald-600 rounded"
-                  />
-                  <span>开启文末留言</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={onlyFansCanComment}
-                    onChange={(e) => setOnlyFansCanComment(e.target.checked)}
-                    className="accent-emerald-600 rounded"
-                  />
-                  <span>仅粉丝可留言</span>
-                </label>
-              </div>
-
-              {weChatFeedback && (
-                <div
-                  className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
-                    weChatFeedback.ok
-                      ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
-                      : 'bg-rose-50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-300'
-                  }`}
-                >
-                  {weChatFeedback.ok ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  )}
-                  <span className="leading-relaxed">{weChatFeedback.msg}</span>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowWeChatModal(false)}
-                  className="px-4 py-2 text-xs text-stone-600 dark:text-stone-400"
-                >
-                  关闭
-                </button>
-                <button
-                  type="submit"
-                  disabled={isPushingWeChat}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Send className={`w-3.5 h-3.5 ${isPushingWeChat ? 'animate-pulse' : ''}`} />
-                  <span>{isPushingWeChat ? '正在上传素材并写入草稿...' : '确认推送至草稿箱'}</span>
-                </button>
-              </div>
-            </form>
+              <textarea
+                rows={3}
+                value={review.notes || ''}
+                onChange={(e) => updateReview({ notes: e.target.value })}
+                placeholder="记录本篇复盘结论：标题点击反馈、哪一段引发最多划线/留言、下一篇可延续的选题方向..."
+                className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500 leading-relaxed"
+              />
+            </div>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };

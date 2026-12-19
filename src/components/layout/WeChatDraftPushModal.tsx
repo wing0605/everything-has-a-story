@@ -1,0 +1,1156 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  X,
+  Send,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  Copy,
+  Check,
+  ExternalLink,
+  Image as ImageIcon,
+  Layers,
+  ShieldCheck,
+  Loader2,
+  Link2,
+  Unlink,
+  Wifi,
+  FileText,
+} from 'lucide-react';
+import { useStory } from '../../context/StoryContext';
+import { CoverFocusY } from '../../types/story';
+import { generateWeChatInlineHtml } from '../../utils/wechatHtmlGenerator';
+import { checkWeChatHardLimits, scanWeChatSensitiveWords } from '../../utils/sensitiveWordScanner';
+import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
+import { withBasePath } from '../../utils/assetUrl';
+import { STYLE_MODES } from '../../data/defaultData';
+
+interface WeChatDraftPushModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSwitchToManualCopy?: () => void;
+}
+
+interface WeChatServerStatus {
+  configured: boolean;
+  hasAppId: boolean;
+  hasAppSecret: boolean;
+  maskedAppId: string;
+}
+
+interface RemoteWeChatDraftItem {
+  mediaId: string;
+  updateTime: number;
+  title: string;
+  author: string;
+  digest: string;
+  articleCount: number;
+}
+
+interface PushResultState {
+  action: 'created' | 'updated';
+  mediaId: string;
+  thumbMediaId: string;
+  uploadedImages: number;
+  warning?: string;
+}
+
+const ENV_SNIPPET = `WECHAT_APP_ID=你的公众号AppID\nWECHAT_APP_SECRET=你的公众号AppSecret`;
+
+const FOCUS_OBJECT_POS: Record<CoverFocusY, string> = {
+  top: 'object-top',
+  center: 'object-center',
+  bottom: 'object-bottom',
+};
+
+const PUSH_STAGES = [
+  '获取微信稳定凭证 (stable_token)',
+  '上传封面至永久图片素材',
+  '转存正文插图至微信图床',
+  '写入微信公众号草稿箱',
+];
+
+export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
+  isOpen,
+  onClose,
+  onSwitchToManualCopy,
+}) => {
+  const { currentProject, updateProject } = useStory();
+  const [activeTab, setActiveTab] = useState<'push' | 'remote'>('push');
+
+  // Server config & connectivity status
+  const [serverStatus, setServerStatus] = useState<WeChatServerStatus | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [connFeedback, setConnFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    draftCount?: number;
+    errcode?: number;
+    whitelistIp?: string;
+  } | null>(null);
+
+  // Remote drafts list
+  const [remoteDrafts, setRemoteDrafts] = useState<RemoteWeChatDraftItem[]>([]);
+  const [remoteTotal, setRemoteTotal] = useState(0);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
+
+  // Editable article push metadata
+  const coverItem = currentProject.illustrations.find((ill) => ill.type === 'cover');
+  const defaultDigest =
+    currentProject.publishAudit?.digest ||
+    (currentProject.storyDraft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 110);
+
+  const [digestInput, setDigestInput] = useState(defaultDigest);
+  const [sourceUrlInput, setSourceUrlInput] = useState(
+    currentProject.wechatDraft?.contentSourceUrl || ''
+  );
+  const [needOpenComment, setNeedOpenComment] = useState(
+    currentProject.wechatDraft?.needOpenComment ?? true
+  );
+  const [onlyFansCanComment, setOnlyFansCanComment] = useState(
+    currentProject.wechatDraft?.onlyFansCanComment ?? false
+  );
+  const [coverFocusY, setCoverFocusY] = useState<CoverFocusY>(
+    currentProject.wechatDraft?.coverFocusY || 'center'
+  );
+  const [pushMode, setPushMode] = useState<'update' | 'create'>(
+    currentProject.wechatDraft?.mediaId ? 'update' : 'create'
+  );
+
+  // Push execution state
+  const [isPushing, setIsPushing] = useState(false);
+  const [pushStageIdx, setPushStageIdx] = useState(0);
+  const [pushError, setPushError] = useState<{
+    message: string;
+    errcode?: number;
+    whitelistIp?: string;
+  } | null>(null);
+  const [pushResult, setPushResult] = useState<PushResultState | null>(null);
+  const [generatingCover, setGeneratingCover] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Sync local form fields when modal opens or project switches
+  useEffect(() => {
+    if (!isOpen) return;
+    const freshDigest =
+      currentProject.publishAudit?.digest ||
+      (currentProject.storyDraft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 110);
+    setDigestInput(freshDigest);
+    setSourceUrlInput(currentProject.wechatDraft?.contentSourceUrl || '');
+    setNeedOpenComment(currentProject.wechatDraft?.needOpenComment ?? true);
+    setOnlyFansCanComment(currentProject.wechatDraft?.onlyFansCanComment ?? false);
+    setCoverFocusY(currentProject.wechatDraft?.coverFocusY || 'center');
+    setPushMode(currentProject.wechatDraft?.mediaId ? 'update' : 'create');
+    setPushError(null);
+    setPushResult(null);
+    setConnFeedback(null);
+  }, [isOpen, currentProject.id]);
+
+  const fetchServerStatus = useCallback(async () => {
+    setLoadingStatus(true);
+    try {
+      const res = await fetch('/api/wechat/status');
+      const data = await res.json();
+      if (res.ok && data) {
+        setServerStatus({
+          configured: Boolean(data.configured),
+          hasAppId: Boolean(data.hasAppId),
+          hasAppSecret: Boolean(data.hasAppSecret),
+          maskedAppId: data.maskedAppId || '',
+        });
+      }
+    } catch {
+      setServerStatus({ configured: false, hasAppId: false, hasAppSecret: false, maskedAppId: '' });
+    } finally {
+      setLoadingStatus(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchServerStatus();
+    }
+  }, [isOpen, fetchServerStatus]);
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setConnFeedback(null);
+    try {
+      const res = await fetch('/api/wechat/test-connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      await fetchServerStatus();
+      if (res.ok && data?.success) {
+        setConnFeedback({
+          ok: true,
+          message: `连接正常，草稿箱接口已就绪（当前草稿箱共有 ${data.draftCount ?? 0} 篇草稿）`,
+          draftCount: data.draftCount,
+        });
+      } else {
+        setConnFeedback({
+          ok: false,
+          message: data?.error || '连接检测失败',
+          errcode: data?.errcode,
+          whitelistIp: data?.whitelistIp,
+        });
+      }
+    } catch (err: any) {
+      setConnFeedback({
+        ok: false,
+        message: err?.message || '无法连接到本地服务端',
+      });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const fetchRemoteDrafts = useCallback(async () => {
+    setLoadingRemote(true);
+    setRemoteError('');
+    try {
+      const res = await fetch('/api/wechat/drafts?offset=0&count=15');
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || '读取草稿箱列表失败');
+      }
+      const list = Array.isArray(data.items) ? data.items : Array.isArray(data.drafts) ? data.drafts : [];
+      setRemoteDrafts(list);
+      setRemoteTotal(Number(data.totalCount) || list.length);
+    } catch (err: any) {
+      setRemoteError(err?.message || '无法拉取公众号草稿箱');
+    } finally {
+      setLoadingRemote(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'remote' && serverStatus?.configured) {
+      fetchRemoteDrafts();
+    }
+  }, [isOpen, activeTab, serverStatus?.configured, fetchRemoteDrafts]);
+
+  const title = (currentProject.storyDraft.title || currentProject.title || '').trim();
+  const author = (currentProject.layoutSettings.authorName || '').trim();
+  const limitCheck = useMemo(
+    () =>
+      checkWeChatHardLimits({
+        title,
+        author,
+        digest: digestInput,
+        content: currentProject.storyDraft.content || '',
+      }),
+    [title, author, digestInput, currentProject.storyDraft.content]
+  );
+
+  const sensitiveHits = useMemo(
+    () => scanWeChatSensitiveWords(`${title}\n${digestInput}\n${currentProject.storyDraft.content || ''}`),
+    [title, digestInput, currentProject.storyDraft.content]
+  );
+
+  const copyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleQuickGenerateCover = async () => {
+    setGeneratingCover(true);
+    setPushError(null);
+    try {
+      const modeMeta = STYLE_MODES[currentProject.styleMode || 'urban_realism'];
+      const imageUrl = await generateAndSaveTextCover({
+        title: title || '未命名公众号文章',
+        subtitle: digestInput.slice(0, 32),
+        tag: modeMeta?.shortLabel || '公众号精选',
+        author: author || currentProject.layoutSettings.accountName,
+        templateId: 'warm_paper',
+      });
+      if (!imageUrl) throw new Error('生成本地规范封面失败');
+
+      updateProject((prev) => {
+        const hasCover = prev.illustrations.some((i) => i.type === 'cover');
+        const nextIlls = hasCover
+          ? prev.illustrations.map((i) =>
+              i.type === 'cover' ? { ...i, aspectRatio: '2.35:1', generatedImageUrl: imageUrl } : i
+            )
+          : [
+              {
+                id: `cover-${Date.now()}`,
+                type: 'cover' as const,
+                placement: '头条封面图 (900×383)',
+                sceneDescription: '本地生成的 2.35:1 公众号规范文字封面',
+                promptZh: title,
+                promptEn: '',
+                stylePreset: '文字排版封面',
+                aspectRatio: '2.35:1',
+                generatedImageUrl: imageUrl,
+              },
+              ...prev.illustrations,
+            ];
+        return { ...prev, illustrations: nextIlls };
+      });
+    } catch (err: any) {
+      setPushError({ message: err?.message || '生成封面失败' });
+    } finally {
+      setGeneratingCover(false);
+    }
+  };
+
+  const persistMetaToProject = (extra?: Partial<NonNullable<typeof currentProject.wechatDraft>>) => {
+    updateProject((prev) => ({
+      ...prev,
+      publishAudit: prev.publishAudit
+        ? { ...prev.publishAudit, digest: digestInput.trim() }
+        : {
+            titles: { narrative: title, emotional: title, suspense: title },
+            digest: digestInput.trim(),
+            interactiveQuestion: '',
+            complianceTips: [],
+          },
+      wechatDraft: {
+        ...(prev.wechatDraft || {}),
+        contentSourceUrl: sourceUrlInput.trim(),
+        needOpenComment,
+        onlyFansCanComment,
+        coverFocusY,
+        ...(extra || {}),
+      },
+    }));
+  };
+
+  const handlePushToWeChat = async () => {
+    setPushError(null);
+    setPushResult(null);
+
+    if (!serverStatus?.configured) {
+      setPushError({ message: '服务端尚未配置 WECHAT_APP_ID 与 WECHAT_APP_SECRET，请先完成 .env 配置。' });
+      return;
+    }
+    if (!title || !limitCheck.titleOk) {
+      setPushError({ message: '文章标题不能为空且不能超过 32 字。' });
+      return;
+    }
+    if (!coverItem?.generatedImageUrl) {
+      setPushError({ message: '微信草稿箱强制要求封面图，请点击上方「一键生成 900×383 封面」或前往第 3 步配图。' });
+      return;
+    }
+    if (sourceUrlInput.trim() && !/^https?:\/\//i.test(sourceUrlInput.trim())) {
+      setPushError({ message: '阅读原文链接必须以 http:// 或 https:// 开头。' });
+      return;
+    }
+
+    // Save edited digest/options before pushing
+    persistMetaToProject();
+
+    setIsPushing(true);
+    setPushStageIdx(0);
+
+    // Smooth visual stage progression while server performs the 4 sequential WeChat API calls
+    const stageTimer = window.setInterval(() => {
+      setPushStageIdx((prev) => (prev < PUSH_STAGES.length - 1 ? prev + 1 : prev));
+    }, 900);
+
+    try {
+      const htmlContent = generateWeChatInlineHtml(currentProject, { forWeChatApi: true });
+      const targetUpdateMediaId =
+        pushMode === 'update' && currentProject.wechatDraft?.mediaId
+          ? currentProject.wechatDraft.mediaId
+          : undefined;
+
+      const res = await fetch('/api/wechat/push-draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: title.slice(0, 32),
+          author: author.slice(0, 16),
+          digest: digestInput.trim().slice(0, 120),
+          htmlContent,
+          coverImageUrl: coverItem.generatedImageUrl,
+          coverAspectRatio: coverItem.aspectRatio || '16:9',
+          coverFocusY,
+          contentSourceUrl: sourceUrlInput.trim() || undefined,
+          needOpenComment: needOpenComment ? 1 : 0,
+          onlyFansCanComment: onlyFansCanComment ? 1 : 0,
+          updateMediaId: targetUpdateMediaId,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setPushError({
+          message: data?.error || '推送微信草稿箱失败',
+          errcode: data?.errcode,
+          whitelistIp: data?.whitelistIp,
+        });
+        return;
+      }
+
+      setPushStageIdx(PUSH_STAGES.length - 1);
+      const nowStr = new Date().toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      persistMetaToProject({
+        mediaId: data.mediaId,
+        thumbMediaId: data.thumbMediaId,
+        lastPushedAt: nowStr,
+        lastAction: data.action || 'created',
+      });
+
+      setPushMode('update');
+      setPushResult({
+        action: data.action || 'created',
+        mediaId: data.mediaId,
+        thumbMediaId: data.thumbMediaId,
+        uploadedImages: Number(data.uploadedImages) || 0,
+        warning: data.warning,
+      });
+    } catch (err: any) {
+      setPushError({ message: err?.message || '网络异常，推送草稿箱失败' });
+    } finally {
+      window.clearInterval(stageTimer);
+      setIsPushing(false);
+    }
+  };
+
+  const handleBindRemoteDraft = (draft: RemoteWeChatDraftItem) => {
+    updateProject((prev) => ({
+      ...prev,
+      wechatDraft: {
+        ...(prev.wechatDraft || {}),
+        mediaId: draft.mediaId,
+      },
+    }));
+    setPushMode('update');
+    setActiveTab('push');
+  };
+
+  const handleUnbindDraft = () => {
+    updateProject((prev) => ({
+      ...prev,
+      wechatDraft: {
+        ...(prev.wechatDraft || {}),
+        mediaId: undefined,
+      },
+    }));
+    setPushMode('create');
+  };
+
+  if (!isOpen) return null;
+
+  const canPush =
+    Boolean(serverStatus?.configured) &&
+    limitCheck.titleOk &&
+    limitCheck.authorOk &&
+    limitCheck.digestOk &&
+    Boolean(coverItem?.generatedImageUrl) &&
+    Boolean(currentProject.storyDraft.content?.trim()) &&
+    !isPushing;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-[2px] p-4">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-stone-200 dark:border-stone-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Send className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-stone-900 dark:text-stone-100 truncate">
+                一键推送至微信公众号草稿箱
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                自动上传永久封面素材 · 转存正文插图至微信图床 · 同步 2.35:1 / 1:1 裁切坐标
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center bg-stone-100 dark:bg-stone-800 p-0.5 rounded-lg border border-stone-200 dark:border-stone-700">
+              <button
+                type="button"
+                onClick={() => setActiveTab('push')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  activeTab === 'push'
+                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                }`}
+              >
+                推送当前文章
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('remote')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  activeTab === 'remote'
+                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                }`}
+              >
+                草稿箱列表
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              aria-label="关闭"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* 1. Server Credential & Connection Card */}
+          <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm">
+                <ShieldCheck
+                  className={`w-4 h-4 shrink-0 ${
+                    serverStatus?.configured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
+                <span className="font-semibold text-stone-800 dark:text-stone-200">
+                  服务端公众号凭证
+                </span>
+                <span className="text-stone-300 dark:text-stone-700">·</span>
+                {loadingStatus ? (
+                  <span className="text-xs text-stone-500">检测中...</span>
+                ) : serverStatus?.configured ? (
+                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
+                    已配置 ({serverStatus.maskedAppId})
+                  </span>
+                ) : (
+                  <span className="text-xs text-amber-700 dark:text-amber-400">
+                    未检测到服务端 .env 配置
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fetchServerStatus}
+                  disabled={loadingStatus}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
+                  刷新状态
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={testingConn || !serverStatus?.configured}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 hover:bg-stone-800 dark:hover:bg-white disabled:opacity-40 transition-colors whitespace-nowrap"
+                >
+                  {testingConn ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wifi className="w-3.5 h-3.5" />
+                  )}
+                  测试连接与 IP 白名单
+                </button>
+              </div>
+            </div>
+
+            {!serverStatus?.configured && (
+              <div className="rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-3.5 space-y-2.5">
+                <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                  出于凭证安全原则，公众号密钥仅由本地服务端读取，不会在浏览器中明文保存。请在项目根目录的{' '}
+                  <code className="font-mono text-stone-800 dark:text-stone-200">.env</code> 文件中添加以下两行，保存后直接点击上方「刷新状态」即可生效（无需重启服务）：
+                </p>
+                <div className="flex items-center justify-between gap-2 bg-stone-900 text-stone-100 rounded-lg px-3 py-2 font-mono text-xs">
+                  <pre className="whitespace-pre-wrap break-all">{ENV_SNIPPET}</pre>
+                  <button
+                    type="button"
+                    onClick={() => copyText(ENV_SNIPPET, 'env')}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 shrink-0"
+                  >
+                    {copiedKey === 'env' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedKey === 'env' ? '已复制' : '复制'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  获取位置：微信公众平台 → 设置与开发 → 基本配置（开发者 ID / 开发者密码），并将当前出口 IP 加入 IP 白名单。个人未认证订阅号如无接口权限，可直接使用第 5 步的「一键复制富文本粘贴」流程。
+                </p>
+              </div>
+            )}
+
+            {connFeedback && (
+              <div
+                className={`rounded-lg border p-3 text-xs space-y-2 ${
+                  connFeedback.ok
+                    ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                    : 'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-300'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {connFeedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-relaxed">{connFeedback.message}</span>
+                </div>
+                {connFeedback.whitelistIp && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-amber-200/70 dark:border-amber-900/50">
+                    <span>
+                      当前服务器出口 IP：
+                      <strong className="font-mono ml-1">{connFeedback.whitelistIp}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(connFeedback.whitelistIp!, 'ip-conn')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-stone-900 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 hover:bg-amber-100/60"
+                    >
+                      {copiedKey === 'ip-conn' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'ip-conn' ? '已复制 IP' : '复制 IP 去配置白名单'}
+                    </button>
+                  </div>
+                )}
+                {connFeedback.errcode === 48001 && onSwitchToManualCopy && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onSwitchToManualCopy();
+                      }}
+                      className="underline font-medium hover:opacity-80"
+                    >
+                      改用个人订阅号 4 步极速粘贴发布流程 →
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {activeTab === 'push' ? (
+            <>
+              {/* 2. Pre-Push 5-Point Defensive Check */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                    推送前五项体检
+                  </h3>
+                  <span className="text-xs text-stone-500 dark:text-stone-400 font-mono tabular-nums">
+                    正文 {limitCheck.contentLength.toLocaleString()} / 20,000 字
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">标题字数</div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-semibold mt-0.5 ${
+                        limitCheck.titleOk
+                          ? 'text-stone-900 dark:text-stone-100'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {limitCheck.titleLength} / 32
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">作者署名</div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-semibold mt-0.5 ${
+                        limitCheck.authorOk
+                          ? 'text-stone-900 dark:text-stone-100'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {limitCheck.authorLength} / 16
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">摘要长度</div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-semibold mt-0.5 ${
+                        limitCheck.digestOk
+                          ? 'text-stone-900 dark:text-stone-100'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {limitCheck.digestLength} / 120
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">封面素材</div>
+                    <div
+                      className={`text-sm font-semibold mt-0.5 ${
+                        coverItem?.generatedImageUrl
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {coverItem?.generatedImageUrl ? '已就绪' : '待生成'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900 col-span-2 sm:col-span-1">
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">合规词扫描</div>
+                    <div
+                      className={`text-sm font-mono tabular-nums font-semibold mt-0.5 ${
+                        sensitiveHits.length === 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {sensitiveHits.length === 0 ? '0 风险' : `${sensitiveHits.length} 处提示`}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Cover Dual-Ratio Cropper Preview */}
+              <div className="rounded-xl border border-stone-200 dark:border-stone-800 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-stone-500" />
+                    <span className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                      封面双比例实景裁切（2.35:1 头条 + 1:1 转发卡片）
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {(['top', 'center', 'bottom'] as CoverFocusY[]).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => setCoverFocusY(pos)}
+                        className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
+                          coverFocusY === pos
+                            ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
+                            : 'bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                        }`}
+                      >
+                        {pos === 'top' ? '重心偏上' : pos === 'center' ? '居中裁切' : '重心偏下'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {coverItem?.generatedImageUrl ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+                    <div className="sm:col-span-8 space-y-1.5">
+                      <div className="relative w-full aspect-[2.35/1] rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800">
+                        <img
+                          src={withBasePath(coverItem.generatedImageUrl)}
+                          alt="2.35:1 头条封面预览"
+                          className={`w-full h-full object-cover ${FOCUS_OBJECT_POS[coverFocusY]}`}
+                        />
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 py-2">
+                          <p className="text-white text-xs font-medium line-clamp-1">{title || '未命名文章'}</p>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        订阅号消息列表头条展示 (2.35:1) · 推送时自动写入 pic_crop_235_1
+                      </p>
+                    </div>
+                    <div className="sm:col-span-4 space-y-1.5">
+                      <div className="w-24 h-24 rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800">
+                        <img
+                          src={withBasePath(coverItem.generatedImageUrl)}
+                          alt="1:1 聊天转发封面预览"
+                          className={`w-full h-full object-cover ${FOCUS_OBJECT_POS[coverFocusY]}`}
+                        />
+                      </div>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        聊天转发 / 次条方图 (1:1) · pic_crop_1_1
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-stone-600 dark:text-stone-400">
+                      微信草稿箱必须携带永久封面素材。可直接免费生成一张 900×383 规范排版封面，无需调用生图 API。
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleQuickGenerateCover}
+                      disabled={generatingCover}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {generatingCover ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      )}
+                      一键生成 900×383 规范封面
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Draft Metadata & Sync Mode */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                      文章摘要（转发卡片第二行展示，限 120 字）
+                    </label>
+                    <span
+                      className={`text-xs font-mono tabular-nums ${
+                        digestInput.trim().length > 120 ? 'text-rose-600' : 'text-stone-400'
+                      }`}
+                    >
+                      {digestInput.trim().length}/120
+                    </span>
+                  </div>
+                  <textarea
+                    value={digestInput}
+                    onChange={(e) => setDigestInput(e.target.value)}
+                    rows={2}
+                    placeholder="用一两句话概括核心看点，吸引好友点击打开..."
+                    className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 px-3 py-2 text-sm text-stone-800 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                    阅读原文链接（可选）
+                  </label>
+                  <input
+                    type="url"
+                    value={sourceUrlInput}
+                    onChange={(e) => setSourceUrlInput(e.target.value)}
+                    placeholder="https://example.com/article"
+                    className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-950 px-3 py-2 text-sm text-stone-800 dark:text-stone-200 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                  />
+                </div>
+
+                <div className="space-y-2 flex flex-col justify-end">
+                  <label className="flex items-center gap-2 text-xs text-stone-700 dark:text-stone-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={needOpenComment}
+                      onChange={(e) => setNeedOpenComment(e.target.checked)}
+                      className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    开启文末留言互动区
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 text-xs cursor-pointer select-none ${
+                      needOpenComment
+                        ? 'text-stone-700 dark:text-stone-300'
+                        : 'text-stone-400 dark:text-stone-600'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={onlyFansCanComment}
+                      disabled={!needOpenComment}
+                      onChange={(e) => setOnlyFansCanComment(e.target.checked)}
+                      className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    仅关注粉丝可留言
+                  </label>
+                </div>
+              </div>
+
+              {/* Existing Draft Binding (Create vs Update) */}
+              {currentProject.wechatDraft?.mediaId && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-stone-700 dark:text-stone-300 min-w-0">
+                      <Link2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>已关联微信草稿：</span>
+                      <code className="font-mono text-[11px] bg-stone-200/70 dark:bg-stone-800 px-1.5 py-0.5 rounded truncate max-w-[200px]">
+                        {currentProject.wechatDraft.mediaId}
+                      </code>
+                      {currentProject.wechatDraft.lastPushedAt && (
+                        <span className="text-stone-400 font-mono">
+                          · {currentProject.wechatDraft.lastPushedAt}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUnbindDraft}
+                      className="inline-flex items-center gap-1 text-stone-500 hover:text-rose-600 transition-colors"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      解除关联
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPushMode('update')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                        pushMode === 'update'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700'
+                      }`}
+                    >
+                      覆盖更新原草稿（推荐，避免产生重复草稿）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPushMode('create')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                        pushMode === 'create'
+                          ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
+                          : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700'
+                      }`}
+                    >
+                      新建一篇独立草稿
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 5. Live 4-Stage Push Progress */}
+              {isPushing && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    正在执行微信公众号草稿箱推送流水线...
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {PUSH_STAGES.map((stage, idx) => {
+                      const done = idx < pushStageIdx;
+                      const current = idx === pushStageIdx;
+                      return (
+                        <div
+                          key={stage}
+                          className={`flex items-center gap-2 text-xs ${
+                            done
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : current
+                              ? 'text-stone-900 dark:text-stone-100 font-medium'
+                              : 'text-stone-400 dark:text-stone-500'
+                          }`}
+                        >
+                          {done ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          ) : current ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+                          ) : (
+                            <span className="w-3.5 h-3.5 rounded-full border border-stone-300 dark:border-stone-600 shrink-0" />
+                          )}
+                          <span>{stage}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Push Error */}
+              {pushError && (
+                <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-4 text-xs text-rose-800 dark:text-rose-300 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{pushError.message}</span>
+                  </div>
+                  {pushError.whitelistIp && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-rose-200/70 dark:border-rose-900/50">
+                      <span>
+                        待添加白名单 IP：<strong className="font-mono">{pushError.whitelistIp}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText(pushError.whitelistIp!, 'ip-err')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-stone-900 border border-rose-300 dark:border-rose-800"
+                      >
+                        {copiedKey === 'ip-err' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedKey === 'ip-err' ? '已复制' : '复制 IP'}
+                      </button>
+                    </div>
+                  )}
+                  {pushError.errcode === 48001 && onSwitchToManualCopy && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onSwitchToManualCopy();
+                      }}
+                      className="underline font-medium"
+                    >
+                      切换为个人订阅号 4 步极速复制粘贴发布 →
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Push Success */}
+              {pushResult && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800 dark:text-emerald-300">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      {pushResult.action === 'updated'
+                        ? '已成功覆盖更新微信草稿箱！'
+                        : '已成功推送至微信公众号草稿箱！'}
+                    </div>
+                    <a
+                      href="https://mp.weixin.qq.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium whitespace-nowrap"
+                    >
+                      打开微信公众平台预览
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-emerald-800/90 dark:text-emerald-300/90 font-mono">
+                    <span>media_id: {pushResult.mediaId}</span>
+                    <span>已转存正文插图: {pushResult.uploadedImages} 张</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(pushResult.mediaId, 'mediaId')}
+                      className="inline-flex items-center gap-1 underline font-sans"
+                    >
+                      {copiedKey === 'mediaId' ? '已复制' : '复制 media_id'}
+                    </button>
+                  </div>
+                  {pushResult.warning && (
+                    <p className="text-xs text-amber-800 dark:text-amber-300">{pushResult.warning}</p>
+                  )}
+                  <p className="text-xs text-emerald-800/80 dark:text-emerald-300/80">
+                    下一步建议：登录微信公众平台 → 内容管理 → 草稿箱 → 发送手机预览确认排版与原创声明，随后选择黄金时段群发。
+                  </p>
+                </div>
+              )}
+            </>
+          ) : (
+            /* Remote WeChat Draft Box List Tab */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs text-stone-600 dark:text-stone-400">
+                  远程草稿箱共 <strong className="font-mono text-stone-900 dark:text-stone-100">{remoteTotal}</strong> 篇（展示最近 15 篇，可点击绑定以便覆盖更新）
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchRemoteDrafts}
+                  disabled={loadingRemote || !serverStatus?.configured}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingRemote ? 'animate-spin' : ''}`} />
+                  刷新草稿箱
+                </button>
+              </div>
+
+              {remoteError && (
+                <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+                  {remoteError}
+                </div>
+              )}
+
+              {loadingRemote ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-sm text-stone-500">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在拉取微信草稿箱列表...
+                </div>
+              ) : remoteDrafts.length === 0 ? (
+                <div className="py-10 text-center text-xs text-stone-500 dark:text-stone-400 border border-dashed border-stone-200 dark:border-stone-800 rounded-xl">
+                  {serverStatus?.configured
+                    ? '当前微信草稿箱暂无记录，或可点击上方「刷新草稿箱」重试。'
+                    : '请先在本地 .env 配置公众号凭证后查看远程草稿箱。'}
+                </div>
+              ) : (
+                <div className="divide-y divide-stone-200 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
+                  {remoteDrafts.map((item) => {
+                    const isBound = currentProject.wechatDraft?.mediaId === item.mediaId;
+                    const updatedStr = item.updateTime
+                      ? new Date(item.updateTime * 1000).toLocaleString('zh-CN', {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '--';
+                    return (
+                      <div
+                        key={item.mediaId}
+                        className="p-3.5 bg-white dark:bg-stone-900 flex items-center justify-between gap-3 hover:bg-stone-50 dark:hover:bg-stone-800/40 transition-colors"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <FileText className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                            <span className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate">
+                              {item.title}
+                            </span>
+                          </div>
+                          <div className="text-xs text-stone-500 dark:text-stone-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {item.author && <span>作者：{item.author}</span>}
+                            <span>·</span>
+                            <span className="font-mono">{updatedStr}</span>
+                            <span>·</span>
+                            <span className="font-mono truncate max-w-[160px]">{item.mediaId}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleBindRemoteDraft(item)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border shrink-0 whitespace-nowrap transition-colors ${
+                            isBound
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800'
+                              : 'bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
+                          }`}
+                        >
+                          {isBound ? '已关联当前稿件' : '关联并覆盖更新'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/60 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              正文自动去除重复大标题 · 仅调用微信官方 <code className="font-mono">draft/{pushMode === 'update' && currentProject.wechatDraft?.mediaId ? 'update' : 'add'}</code>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              关闭
+            </button>
+            {activeTab === 'push' && (
+              <button
+                type="button"
+                onClick={handlePushToWeChat}
+                disabled={!canPush}
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                {isPushing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                {pushMode === 'update' && currentProject.wechatDraft?.mediaId
+                  ? '覆盖更新微信草稿'
+                  : '一键推送至微信草稿箱'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

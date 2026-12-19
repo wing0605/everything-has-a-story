@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import dotenv from 'dotenv';
 import type { Express, Request, Response } from 'express';
 import { LOCAL_IMAGES_DIR } from './localDb.js';
 
@@ -10,46 +11,238 @@ interface CachedToken {
 
 const tokenCache = new Map<string, CachedToken>();
 
-async function getWeChatAccessToken(appId: string, appSecret: string): Promise<string> {
-  const cacheKey = `${appId}:${appSecret.slice(0, 6)}`;
-  const cached = tokenCache.get(cacheKey);
-  if (cached && Date.now() < cached.expiresAt - 60_000) {
-    return cached.token;
+const WECHAT_ERROR_HINTS: Record<number, string> = {
+  40001: 'access_token 无效或已过期，系统将自动刷新凭证，请重试一次。',
+  40007: '无效的媒体文件 media_id，请重新上传封面素材。',
+  40013: '无效的 AppID，请检查服务端 .env 中的 WECHAT_APP_ID 是否正确。',
+  40125: '无效的 AppSecret，请检查服务端 .env 中的 WECHAT_APP_SECRET 是否正确且未重置。',
+  40164: '当前服务器出口 IP 未加入微信公众平台白名单，请将下方识别出的 IP 填入「设置与开发 → 基本配置 → IP 白名单」。',
+  45009: '接口调用超过今日频率限制，请稍后重试。',
+  45002: '文章正文超过微信 20,000 字符限制，请精简正文或减少冗余内联样式后再推送。',
+  45003: '文章标题超过微信字数限制（请控制在 32 字以内）。',
+  45004: '文章摘要超过微信 120 字限制，请精简摘要内容。',
+  45166: '草稿内容包含微信禁止的标签或非法外链，请检查正文 HTML。',
+  48001: '当前公众号暂无草稿箱 API 权限（个人未认证订阅号无法调用官方接口，请使用右侧「4 步极速复制粘贴」直接发布到微信公众平台）。',
+  53402: '目标草稿不存在或已被群发/删除，建议改选「作为新草稿推送」。',
+};
+
+const CROP_REGEX = /^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)_(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)_(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)_(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/;
+
+export function computeWeChatCropCoords(
+  aspectRatio: '16:9' | '2.35:1' | '4:3' | '1:1' | string,
+  focusY: 'top' | 'center' | 'bottom' = 'center'
+): { pic_crop_235_1: string; pic_crop_1_1: string } {
+  // Determine natural ratio (width / height)
+  let srcRatio = 2.35;
+  if (aspectRatio === '16:9') srcRatio = 16 / 9;
+  else if (aspectRatio === '4:3') srcRatio = 4 / 3;
+  else if (aspectRatio === '1:1') srcRatio = 1;
+  else if (aspectRatio === '2.35:1') srcRatio = 900 / 383;
+
+  const fmt = (n: number) => {
+    const clamped = Math.max(0, Math.min(1, n));
+    return Number(clamped.toFixed(6)).toString();
+  };
+
+  // Compute 2.35:1 crop box
+  const target235 = 2.35;
+  let crop235: string;
+  if (Math.abs(srcRatio - target235) < 0.05) {
+    crop235 = '0_0_1_1';
+  } else if (srcRatio < target235) {
+    // Taller than 2.35:1 -> full width, crop vertically
+    const h = srcRatio / target235;
+    const y1 = focusY === 'top' ? 0 : focusY === 'bottom' ? 1 - h : (1 - h) / 2;
+    crop235 = `0_${fmt(y1)}_1_${fmt(y1 + h)}`;
+  } else {
+    // Wider than 2.35:1 -> full height, crop horizontally centered
+    const w = target235 / srcRatio;
+    const x1 = (1 - w) / 2;
+    crop235 = `${fmt(x1)}_0_${fmt(x1 + w)}_1`;
   }
 
-  const url = `https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=${encodeURIComponent(
-    appId
-  )}&secret=${encodeURIComponent(appSecret)}`;
-
-  const res = await fetch(url);
-  const data: any = await res.json();
-  if (!data?.access_token) {
-    throw new Error(
-      `获取微信 access_token 失败 (${data?.errcode || res.status}): ${
-        data?.errmsg || '请检查 AppID / AppSecret 及微信公众平台 IP 白名单配置'
-      }`
-    );
+  // Compute 1:1 crop box (for chat share card)
+  let crop11: string;
+  if (Math.abs(srcRatio - 1) < 0.05) {
+    crop11 = '0_0_1_1';
+  } else if (srcRatio > 1) {
+    // Landscape -> full height, centered horizontally
+    const w = 1 / srcRatio;
+    const x1 = (1 - w) / 2;
+    crop11 = `${fmt(x1)}_0_${fmt(x1 + w)}_1`;
+  } else {
+    // Portrait -> full width, crop vertically
+    const h = srcRatio;
+    const y1 = focusY === 'top' ? 0 : focusY === 'bottom' ? 1 - h : (1 - h) / 2;
+    crop11 = `0_${fmt(y1)}_1_${fmt(y1 + h)}`;
   }
 
-  const expiresInMs = (Number(data.expires_in) || 7200) * 1000;
-  tokenCache.set(cacheKey, {
-    token: data.access_token,
-    expiresAt: Date.now() + expiresInMs,
-  });
-  return data.access_token;
+  return { pic_crop_235_1: crop235, pic_crop_1_1: crop11 };
 }
 
-async function resolveImageToBuffer(src: string): Promise<{ buffer: Buffer; mime: string; filename: string } | null> {
+export function sanitizeWeChatHtml(rawHtml: string): string {
+  return (rawHtml || '')
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+export function assertSafeRemoteImageUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('图片地址格式无效');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('仅支持 http 或 https 协议的远程图片地址');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isPrivate =
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === 'metadata.google.internal' ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local') ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('169.254.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+
+  if (isPrivate) {
+    throw new Error('出于安全限制，不允许抓取内网或本机保留地址的图片资源');
+  }
+  return trimmed;
+}
+
+export function extractWhitelistIpFromError(message: string): string | null {
+  const match = /invalid ip\s+([0-9a-fA-F.:]+)/i.exec(message || '');
+  return match ? match[1] : null;
+}
+
+function loadWeChatCredentialsFromServerEnv(): { appId: string; appSecret: string } {
+  // Reload local .env if it exists so self-hosted users can edit .env without restarting
+  const envPath = path.resolve(process.cwd(), '.env');
+  let fileAppId = '';
+  let fileAppSecret = '';
+  try {
+    if (fs.existsSync(envPath)) {
+      const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf-8'));
+      fileAppId = (parsed.WECHAT_APP_ID || '').trim();
+      fileAppSecret = (parsed.WECHAT_APP_SECRET || '').trim();
+    }
+  } catch {
+    // Ignore read errors and fall back to process.env
+  }
+
+  const appId = (fileAppId || process.env.WECHAT_APP_ID || '').trim();
+  const appSecret = (fileAppSecret || process.env.WECHAT_APP_SECRET || '').trim();
+  return { appId, appSecret };
+}
+
+function maskAppId(appId: string): string {
+  if (!appId) return '';
+  if (appId.length <= 8) return `${appId.slice(0, 2)}****`;
+  return `${appId.slice(0, 4)}****${appId.slice(-4)}`;
+}
+
+function formatWeChatApiError(
+  actionLabel: string,
+  data: any,
+  httpStatus?: number
+): { message: string; errcode?: number; whitelistIp?: string | null } {
+  const errcode = typeof data?.errcode === 'number' ? data.errcode : undefined;
+  const errmsg = String(data?.errmsg || '').trim();
+  const whitelistIp = errcode === 40164 ? extractWhitelistIpFromError(errmsg) : null;
+  const friendlyHint = errcode !== undefined ? WECHAT_ERROR_HINTS[errcode] : undefined;
+
+  const base = `${actionLabel}失败${errcode ? ` (errcode ${errcode})` : httpStatus ? ` (HTTP ${httpStatus})` : ''}`;
+  const detail = friendlyHint
+    ? `${friendlyHint}${whitelistIp ? ` [当前出口 IP: ${whitelistIp}]` : ''}`
+    : errmsg || '请检查网络连接与微信公众号配置';
+
+  return {
+    message: `${base}：${detail}`,
+    errcode,
+    whitelistIp,
+  };
+}
+
+async function getWeChatStableToken(
+  appId: string,
+  appSecret: string,
+  forceRefresh = false
+): Promise<{ token: string; expiresIn: number }> {
+  const cacheKey = `${appId}:${appSecret.length}`;
+  if (!forceRefresh) {
+    const cached = tokenCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt - 120_000) {
+      return {
+        token: cached.token,
+        expiresIn: Math.max(60, Math.floor((cached.expiresAt - Date.now()) / 1000)),
+      };
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    // Official WeChat recommended stable_token endpoint (avoids multi-process invalidation)
+    const res = await fetch('https://api.weixin.qq.com/cgi-bin/stable_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        grant_type: 'client_credential',
+        appid: appId,
+        secret: appSecret,
+        force_refresh: forceRefresh,
+      }),
+    });
+    const data: any = await res.json();
+    if (!data?.access_token) {
+      const formatted = formatWeChatApiError('获取微信稳定版凭证 (stable_token)', data, res.status);
+      const err: any = new Error(formatted.message);
+      err.errcode = formatted.errcode;
+      err.whitelistIp = formatted.whitelistIp;
+      throw err;
+    }
+
+    const expiresIn = Number(data.expires_in) || 7200;
+    tokenCache.set(cacheKey, {
+      token: data.access_token,
+      expiresAt: Date.now() + expiresIn * 1000,
+    });
+    return { token: data.access_token, expiresIn };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveImageToBuffer(
+  src: string
+): Promise<{ buffer: Buffer; mime: string; filename: string } | null> {
   if (!src) return null;
 
   // 1. data:image/*;base64,...
   const dataMatch = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/.exec(src);
   if (dataMatch) {
-    const ext = dataMatch[1] === 'jpeg' ? 'jpg' : dataMatch[1];
+    const rawExt = dataMatch[1].toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+    const buffer = Buffer.from(dataMatch[2], 'base64');
+    if (buffer.length > 10 * 1024 * 1024) {
+      throw new Error('图片体积超过微信 10MB 上限，请压缩后再推送');
+    }
     return {
-      buffer: Buffer.from(dataMatch[2], 'base64'),
-      mime: `image/${dataMatch[1]}`,
-      filename: `image.${ext}`,
+      buffer,
+      mime: `image/${rawExt}`,
+      filename: `wechat_img.${ext}`,
     };
   }
 
@@ -78,14 +271,27 @@ async function resolveImageToBuffer(src: string): Promise<{ buffer: Buffer; mime
     }
   }
 
-  // 4. Remote HTTP(S) image
+  // 4. Remote HTTP(S) image (SSRF-hardened)
   if (/^https?:\/\//i.test(src)) {
-    const res = await fetch(src);
-    if (!res.ok) return null;
-    const arrayBuf = await res.arrayBuffer();
-    const mime = res.headers.get('content-type') || 'image/jpeg';
-    const ext = mime.includes('png') ? 'png' : 'jpg';
-    return { buffer: Buffer.from(arrayBuf), mime, filename: `remote.${ext}` };
+    const safeUrl = assertSafeRemoteImageUrl(src);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(safeUrl, { signal: controller.signal });
+      if (!res.ok) return null;
+      const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+      if (!mime.startsWith('image/')) {
+        throw new Error('远程图片地址返回的不是有效的图片格式');
+      }
+      const arrayBuf = await res.arrayBuffer();
+      if (arrayBuf.byteLength > 10 * 1024 * 1024) {
+        throw new Error('远程图片体积超过 10MB 限制');
+      }
+      const ext = mime.includes('png') ? 'png' : 'jpg';
+      return { buffer: Buffer.from(arrayBuf), mime, filename: `remote.${ext}` };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   return null;
@@ -110,7 +316,11 @@ async function uploadWeChatThumb(
   );
   const data: any = await res.json();
   if (!data?.media_id) {
-    throw new Error(`上传微信封面素材失败 (${data?.errcode || res.status}): ${data?.errmsg || '未知错误'}`);
+    const formatted = formatWeChatApiError('上传封面永久素材 (add_material)', data, res.status);
+    const err: any = new Error(formatted.message);
+    err.errcode = formatted.errcode;
+    err.whitelistIp = formatted.whitelistIp;
+    throw err;
   }
   return data.media_id;
 }
@@ -132,139 +342,338 @@ async function uploadWeChatInlineImage(
   );
   const data: any = await res.json();
   if (!data?.url) {
-    throw new Error(`上传微信正文图片失败 (${data?.errcode || res.status}): ${data?.errmsg || '未知错误'}`);
+    const formatted = formatWeChatApiError('上传正文插图 (uploadimg)', data, res.status);
+    const err: any = new Error(formatted.message);
+    err.errcode = formatted.errcode;
+    err.whitelistIp = formatted.whitelistIp;
+    throw err;
   }
   return data.url;
 }
 
 export function registerWeChatRoutes(app: Express) {
+  // 1. Live configuration status (never returns AppSecret)
   app.get('/api/wechat/status', (_req: Request, res: Response) => {
+    const { appId, appSecret } = loadWeChatCredentialsFromServerEnv();
     res.json({
-      configured: Boolean(process.env.WECHAT_APP_ID && process.env.WECHAT_APP_SECRET),
+      success: true,
+      configured: Boolean(appId && appSecret),
+      maskedAppId: maskAppId(appId),
+      hasAppId: Boolean(appId),
+      hasAppSecret: Boolean(appSecret),
     });
   });
 
+  // 2. Test WeChat stable_token & IP whitelist connectivity
+  app.post('/api/wechat/test-connection', async (_req: Request, res: Response) => {
+    const { appId, appSecret } = loadWeChatCredentialsFromServerEnv();
+    if (!appId || !appSecret) {
+      return res.status(400).json({
+        success: false,
+        error: '服务端尚未配置 WECHAT_APP_ID 与 WECHAT_APP_SECRET，请先在项目根目录 .env 文件中填入并保存。',
+      });
+    }
+
+    try {
+      const { token, expiresIn } = await getWeChatStableToken(appId, appSecret, true);
+      // Also probe draft/count to confirm Draft Box API permission
+      const countRes = await fetch(
+        `https://api.weixin.qq.com/cgi-bin/draft/count?access_token=${encodeURIComponent(token)}`
+      );
+      const countData: any = await countRes.json();
+      if (typeof countData?.errcode === 'number' && countData.errcode !== 0) {
+        const formatted = formatWeChatApiError('检测草稿箱接口权限 (draft/count)', countData, countRes.status);
+        return res.status(400).json({
+          success: false,
+          tokenOk: true,
+          errcode: formatted.errcode,
+          whitelistIp: formatted.whitelistIp,
+          error: formatted.message,
+        });
+      }
+
+      return res.json({
+        success: true,
+        maskedAppId: maskAppId(appId),
+        expiresIn,
+        draftCount: Number(countData?.total_count) || 0,
+        message: `公众号连接与草稿箱权限验证通过！当前草稿箱共有 ${Number(countData?.total_count) || 0} 篇草稿。`,
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        success: false,
+        errcode: err?.errcode,
+        whitelistIp: err?.whitelistIp || null,
+        error: err?.message || '连接微信公众平台失败',
+      });
+    }
+  });
+
+  // 3. List recent drafts in WeChat Official Account Draft Box (draft/batchget)
+  app.get('/api/wechat/drafts', async (req: Request, res: Response) => {
+    const { appId, appSecret } = loadWeChatCredentialsFromServerEnv();
+    if (!appId || !appSecret) {
+      return res.status(400).json({
+        success: false,
+        error: '服务端未配置 WECHAT_APP_ID / WECHAT_APP_SECRET',
+      });
+    }
+
+    const count = Math.min(20, Math.max(1, Number(req.query.count) || 8));
+    try {
+      const { token } = await getWeChatStableToken(appId, appSecret);
+      const listRes = await fetch(
+        `https://api.weixin.qq.com/cgi-bin/draft/batchget?access_token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ offset: 0, count, no_content: 1 }),
+        }
+      );
+      const data: any = await listRes.json();
+      if (typeof data?.errcode === 'number' && data.errcode !== 0) {
+        const formatted = formatWeChatApiError('读取草稿箱列表 (draft/batchget)', data, listRes.status);
+        return res.status(400).json({
+          success: false,
+          errcode: formatted.errcode,
+          whitelistIp: formatted.whitelistIp,
+          error: formatted.message,
+        });
+      }
+
+      const drafts = (Array.isArray(data?.item) ? data.item : []).map((it: any) => {
+        const firstArticle = it?.content?.news_item?.[0] || {};
+        return {
+          mediaId: String(it?.media_id || ''),
+          title: String(firstArticle?.title || '未命名草稿'),
+          author: String(firstArticle?.author || ''),
+          digest: String(firstArticle?.digest || ''),
+          updateTime: Number(it?.update_time) || 0,
+        };
+      });
+
+      return res.json({
+        success: true,
+        totalCount: Number(data?.total_count) || drafts.length,
+        items: drafts,
+        drafts,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        errcode: err?.errcode,
+        whitelistIp: err?.whitelistIp || null,
+        error: err?.message || '获取微信草稿箱列表失败',
+      });
+    }
+  });
+
+  // 4. One-click Push (Create draft/add OR Update draft/update) to WeChat Draft Box
   app.post('/api/wechat/push-draft', async (req: Request, res: Response) => {
     const {
-      appId: bodyAppId,
-      appSecret: bodyAppSecret,
       title,
       author,
       digest,
       htmlContent,
+      contentHtml,
       coverImageUrl,
       contentSourceUrl,
       needOpenComment = 1,
       onlyFansCanComment = 0,
+      updateMediaId,
+      picCrop235_1,
+      picCrop1_1,
+      coverAspectRatio = '16:9',
+      coverFocusY = 'center',
     } = req.body as {
-      appId?: string;
-      appSecret?: string;
       title?: string;
       author?: string;
       digest?: string;
       htmlContent?: string;
+      contentHtml?: string;
       coverImageUrl?: string;
       contentSourceUrl?: string;
-      needOpenComment?: number;
-      onlyFansCanComment?: number;
+      needOpenComment?: number | boolean;
+      onlyFansCanComment?: number | boolean;
+      updateMediaId?: string;
+      picCrop235_1?: string;
+      picCrop1_1?: string;
+      coverAspectRatio?: string;
+      coverFocusY?: 'top' | 'center' | 'bottom';
     };
 
-    const appId = (bodyAppId || process.env.WECHAT_APP_ID || '').trim();
-    const appSecret = (bodyAppSecret || process.env.WECHAT_APP_SECRET || '').trim();
-
-    if (!appId || !appSecret) {
-      return res.status(400).json({
-        success: false,
-        error: '请先填写微信公众号 AppID 与 AppSecret，或在项目 .env 中配置 WECHAT_APP_ID / WECHAT_APP_SECRET。',
-      });
-    }
-
+    const resolvedHtml = (htmlContent ?? contentHtml ?? '').trim();
     const cleanTitle = (title || '').trim();
     if (!cleanTitle) {
       return res.status(400).json({ success: false, error: '文章标题不能为空' });
     }
-    if (!htmlContent?.trim()) {
+    if (!resolvedHtml) {
       return res.status(400).json({ success: false, error: '文章正文不能为空' });
     }
     if (!coverImageUrl) {
       return res.status(400).json({
         success: false,
-        error: '微信草稿箱 API 要求必须提供封面图（请先在模块 03 生成或上传封面图）',
+        error: '微信草稿箱 API 要求必须提供封面图（可点击「一键生成 900×383 规范封面」或前往模块 03 生成）',
+      });
+    }
+
+    const cleanSourceUrl = (contentSourceUrl || '').trim();
+    if (cleanSourceUrl && !/^https?:\/\//i.test(cleanSourceUrl)) {
+      return res.status(400).json({
+        success: false,
+        error: '阅读原文链接必须以 http:// 或 https:// 开头',
+      });
+    }
+
+    const cleanUpdateId = (updateMediaId || '').trim();
+    if (cleanUpdateId && !/^[a-zA-Z0-9_-]{4,128}$/.test(cleanUpdateId)) {
+      return res.status(400).json({ success: false, error: '目标草稿 media_id 格式无效' });
+    }
+
+    const { appId, appSecret } = loadWeChatCredentialsFromServerEnv();
+    if (!appId || !appSecret) {
+      return res.status(400).json({
+        success: false,
+        error: '请先在项目根目录 .env 文件或系统环境变量中配置 WECHAT_APP_ID 与 WECHAT_APP_SECRET。',
       });
     }
 
     try {
-      const accessToken = await getWeChatAccessToken(appId, appSecret);
+      const { token: accessToken } = await getWeChatStableToken(appId, appSecret);
 
-      // 1. Upload cover image as permanent material to get thumb_media_id
+      // Step 1: Upload cover image as permanent material to get thumb_media_id
       const coverBuf = await resolveImageToBuffer(coverImageUrl);
       if (!coverBuf) {
-        return res.status(400).json({ success: false, error: '无法读取封面图数据，请重新上传或生成封面图' });
+        return res.status(400).json({
+          success: false,
+          error: '无法读取封面图数据，请重新生成或上传封面图',
+        });
       }
       const thumbMediaId = await uploadWeChatThumb(accessToken, coverBuf);
 
-      // 2. Replace all <img src="..."> inside htmlContent with WeChat mmbiz URLs
-      const imgRegex = /<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi;
+      // Step 2: Sanitize HTML and replace all <img src="..."> with WeChat mmbiz URLs
+      const sanitizedHtml = sanitizeWeChatHtml(resolvedHtml);
+      const imgRegex = /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
       const srcs = new Set<string>();
       let m: RegExpExecArray | null;
-      while ((m = imgRegex.exec(htmlContent)) !== null) {
+      while ((m = imgRegex.exec(sanitizedHtml)) !== null) {
         if (m[1] && !m[1].includes('mmbiz.qpic.cn')) {
           srcs.add(m[1]);
         }
       }
 
-      let processedHtml = htmlContent;
+      let processedHtml = sanitizedHtml;
       let uploadedInlineCount = 0;
+      const skippedImages: string[] = [];
+
       for (const src of srcs) {
-        const buf = await resolveImageToBuffer(src);
-        if (buf) {
-          const wechatUrl = await uploadWeChatInlineImage(accessToken, buf);
-          processedHtml = processedHtml.split(src).join(wechatUrl);
-          uploadedInlineCount++;
+        try {
+          const buf = await resolveImageToBuffer(src);
+          if (buf) {
+            const wechatUrl = await uploadWeChatInlineImage(accessToken, buf);
+            processedHtml = processedHtml.split(src).join(wechatUrl);
+            uploadedInlineCount++;
+          }
+        } catch (imgErr: any) {
+          skippedImages.push(imgErr?.message || '部分图片上传失败');
         }
       }
 
-      // 3. Call draft/add
-      const payload = {
-        articles: [
-          {
-            title: cleanTitle.slice(0, 32),
-            author: (author || '').trim().slice(0, 16),
-            digest: (digest || '').trim().slice(0, 120),
-            content: processedHtml,
-            content_source_url: (contentSourceUrl || '').trim(),
-            thumb_media_id: thumbMediaId,
-            need_open_comment: needOpenComment ? 1 : 0,
-            only_fans_can_comment: onlyFansCanComment ? 1 : 0,
-          },
-        ],
+      // Compute safe 2.35:1 & 1:1 cover crop coordinates
+      const computedCrops = computeWeChatCropCoords(coverAspectRatio, coverFocusY);
+      const safeCrop235 =
+        picCrop235_1 && CROP_REGEX.test(picCrop235_1) ? picCrop235_1 : computedCrops.pic_crop_235_1;
+      const safeCrop11 =
+        picCrop1_1 && CROP_REGEX.test(picCrop1_1) ? picCrop1_1 : computedCrops.pic_crop_1_1;
+
+      const articlePayload = {
+        article_type: 'news',
+        title: cleanTitle.slice(0, 32),
+        author: (author || '').trim().slice(0, 16),
+        digest: (digest || '').trim().slice(0, 120),
+        content: processedHtml,
+        content_source_url: cleanSourceUrl,
+        thumb_media_id: thumbMediaId,
+        need_open_comment: needOpenComment ? 1 : 0,
+        only_fans_can_comment: onlyFansCanComment ? 1 : 0,
+        pic_crop_235_1: safeCrop235,
+        pic_crop_1_1: safeCrop11,
       };
+
+      // Step 3: Either update existing draft (draft/update) or create new draft (draft/add)
+      if (cleanUpdateId) {
+        const updateRes = await fetch(
+          `https://api.weixin.qq.com/cgi-bin/draft/update?access_token=${encodeURIComponent(accessToken)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({
+              media_id: cleanUpdateId,
+              index: 0,
+              articles: articlePayload,
+            }),
+          }
+        );
+        const updateData: any = await updateRes.json();
+        if (typeof updateData?.errcode === 'number' && updateData.errcode !== 0) {
+          const formatted = formatWeChatApiError('覆盖更新微信草稿 (draft/update)', updateData, updateRes.status);
+          return res.status(400).json({
+            success: false,
+            errcode: formatted.errcode,
+            whitelistIp: formatted.whitelistIp,
+            error: formatted.message,
+          });
+        }
+
+        return res.json({
+          success: true,
+          action: 'updated',
+          mediaId: cleanUpdateId,
+          thumbMediaId,
+          uploadedInlineCount,
+          uploadedImages: uploadedInlineCount,
+          skippedImages,
+          warning: skippedImages.length > 0 ? `有 ${skippedImages.length} 张正文图片未能转存：${skippedImages[0]}` : undefined,
+          message: `已覆盖更新微信公众号草稿箱中的原草稿（自动转存 ${uploadedInlineCount} 张正文配图），可直接前往微信后台手机预览并群发。`,
+        });
+      }
 
       const draftRes = await fetch(
         `https://api.weixin.qq.com/cgi-bin/draft/add?access_token=${encodeURIComponent(accessToken)}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ articles: [articlePayload] }),
         }
       );
 
       const draftData: any = await draftRes.json();
       if (!draftData?.media_id) {
-        throw new Error(
-          `写入微信草稿箱失败 (${draftData?.errcode || draftRes.status}): ${draftData?.errmsg || '未知错误'}`
-        );
+        const formatted = formatWeChatApiError('写入微信草稿箱 (draft/add)', draftData, draftRes.status);
+        return res.status(400).json({
+          success: false,
+          errcode: formatted.errcode,
+          whitelistIp: formatted.whitelistIp,
+          error: formatted.message,
+        });
       }
 
       return res.json({
         success: true,
+        action: 'created',
         mediaId: draftData.media_id,
+        thumbMediaId,
         uploadedInlineCount,
-        message: `已成功推送至微信公众号草稿箱（自动转存 ${uploadedInlineCount} 张正文配图），请前往微信公众平台「草稿箱」查看预览并群发。`,
+        uploadedImages: uploadedInlineCount,
+        skippedImages,
+        warning: skippedImages.length > 0 ? `有 ${skippedImages.length} 张正文图片未能转存：${skippedImages[0]}` : undefined,
+        message: `已成功推送至微信公众号草稿箱（自动转存 ${uploadedInlineCount} 张正文配图），请前往微信公众平台「内容与互动 → 草稿箱」手机预览并发布。`,
       });
     } catch (err: any) {
       return res.status(500).json({
         success: false,
+        errcode: err?.errcode,
+        whitelistIp: err?.whitelistIp || null,
         error: err?.message || '推送微信草稿箱失败',
       });
     }

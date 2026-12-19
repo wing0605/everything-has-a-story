@@ -10,6 +10,7 @@ import { GitHubSyncModal } from './components/layout/GitHubSyncModal';
 import { QuickDraftModal } from './components/layout/QuickDraftModal';
 import { OnboardingModal } from './components/layout/OnboardingModal';
 import { PersonaModal } from './components/layout/PersonaModal';
+import { WeChatDraftPushModal } from './components/layout/WeChatDraftPushModal';
 import { Module1TrendHunter } from './components/modules/Module1TrendHunter';
 import { Module2StoryWriter } from './components/modules/Module2StoryWriter';
 import { Module3IllustrationStudio } from './components/modules/Module3IllustrationStudio';
@@ -24,6 +25,7 @@ const WorkbenchContent: React.FC = () => {
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isQuickDraftOpen, setIsQuickDraftOpen] = useState(false);
   const [isPersonaOpen, setIsPersonaOpen] = useState(false);
+  const [isWeChatPushOpen, setIsWeChatPushOpen] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
     try {
       const dismissed = localStorage.getItem('onboarding_dismissed_v1') === 'true';
@@ -47,11 +49,11 @@ const WorkbenchContent: React.FC = () => {
   }, [isDark]);
 
   const mobileSteps = [
-    { step: 1, label: '01 热点' },
+    { step: 1, label: '01 选题' },
     { step: 2, label: '02 写作' },
-    { step: 3, label: '03 配图' },
+    { step: 3, label: '03 封面' },
     { step: 4, label: '04 排版' },
-    { step: 5, label: '05 发布' },
+    { step: 5, label: '05 推草稿' },
   ];
 
   return (
@@ -90,6 +92,7 @@ const WorkbenchContent: React.FC = () => {
             onOpenApiConfig={() => setIsApiConfigOpen(true)}
             onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
             onOpenPersona={() => setIsPersonaOpen(true)}
+            onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
           />
         </div>
 
@@ -110,12 +113,16 @@ const WorkbenchContent: React.FC = () => {
             />
           )}
           {activeStep === 4 && (
-            <Module4WeChatStyler key={`m4-${currentProject.id}`} />
+            <Module4WeChatStyler
+              key={`m4-${currentProject.id}`}
+              onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
+            />
           )}
           {activeStep === 5 && (
             <Module5PublishChecklist
               key={`m5-${currentProject.id}`}
               onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
+              onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
             />
           )}
         </div>
@@ -131,6 +138,11 @@ const WorkbenchContent: React.FC = () => {
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
       />
       <PersonaModal isOpen={isPersonaOpen} onClose={() => setIsPersonaOpen(false)} />
+      <WeChatDraftPushModal
+        isOpen={isWeChatPushOpen}
+        onClose={() => setIsWeChatPushOpen(false)}
+        onSwitchToManualCopy={() => setActiveStep(5)}
+      />
       <OnboardingModal
         isOpen={isOnboardingOpen}
         onClose={(dontShow) => {

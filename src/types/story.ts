@@ -96,14 +96,22 @@ export interface IllustrationItem {
   insertAfterBlock?: number;
 }
 
-export type WeChatTheme = 'warm-paper' | 'magazine-mono' | 'literary-clean';
+export type WeChatTheme =
+  | 'warm-paper'
+  | 'magazine-mono'
+  | 'literary-clean'
+  | 'wechat-forest'
+  | 'tech-slate'
+  | 'finance-navy'
+  | 'cinnabar-ink'
+  | 'rose-editorial';
 
 export interface WeChatLayoutSettings {
   theme: WeChatTheme;
   fontSize: '15px' | '16px' | '17px';
   lineHeight: '1.75' | '1.9' | '2.1';
   indent: boolean;
-  dividerStyle: 'hairline' | 'asterisk' | 'diamond' | 'none';
+  dividerStyle: 'hairline' | 'asterisk' | 'diamond' | 'dots' | 'wave' | 'none';
   showCoverInBody: boolean;
   authorName: string;
   accountName: string;
@@ -122,6 +130,35 @@ export interface PublishAudit {
   topicTags?: string[];
 }
 
+export type CoverFocusY = 'top' | 'center' | 'bottom';
+
+export interface WeChatDraftMeta {
+  mediaId?: string;
+  thumbMediaId?: string;
+  lastPushedAt?: string;
+  lastAction?: 'created' | 'updated';
+  contentSourceUrl?: string;
+  needOpenComment?: boolean;
+  onlyFansCanComment?: boolean;
+  coverFocusY?: CoverFocusY;
+}
+
+export interface PostPublishReview {
+  publishWindow?: string;
+  coldStartChecks?: Record<string, boolean>;
+  openRate?: string;
+  completionRate?: string;
+  shareRate?: string;
+  newFollowers?: string;
+  notes?: string;
+}
+
+export interface TopicValidationChecklist {
+  socialCurrency: boolean;
+  infoGap: boolean;
+  depthSupport: boolean;
+}
+
 export interface StoryProject {
   id: string;
   title: string;
@@ -133,6 +170,7 @@ export interface StoryProject {
     selectedTrend?: TrendItem;
     manualText?: string;
     category: string;
+    topicChecklist?: TopicValidationChecklist;
   };
   adaptation: {
     selectedAngle?: AdaptationAngle;
@@ -149,6 +187,8 @@ export interface StoryProject {
   illustrations: IllustrationItem[];
   layoutSettings: WeChatLayoutSettings;
   publishAudit?: PublishAudit;
+  wechatDraft?: WeChatDraftMeta;
+  postPublishReview?: PostPublishReview;
   updatedAtMs?: number;
 }
 
