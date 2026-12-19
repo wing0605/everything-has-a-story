@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 
 import { extractJsonFromText } from '../server/services/llm.js';
 import { mergeStoryListsServer } from '../server/services/localDb.js';
@@ -306,12 +308,14 @@ test('runtimePaths honors APP_DATA_ROOT and APP_DIST_DIR overrides for packaged 
   const prevDataRoot = process.env.APP_DATA_ROOT;
   const prevDistDir = process.env.APP_DIST_DIR;
   try {
-    process.env.APP_DATA_ROOT = '/tmp/story-portable-test';
-    process.env.APP_DIST_DIR = '/tmp/story-bundle-dist';
-    assert.equal(getWritableRootDir(), '/tmp/story-portable-test');
-    assert.equal(getLocalDataDir(), '/tmp/story-portable-test/.local-data');
-    assert.equal(getEnvFilePath(), '/tmp/story-portable-test/.env');
-    assert.equal(getDistDir(), '/tmp/story-bundle-dist');
+    const fakeRoot = path.resolve(os.tmpdir(), 'story-portable-test');
+    const fakeDist = path.resolve(os.tmpdir(), 'story-bundle-dist');
+    process.env.APP_DATA_ROOT = fakeRoot;
+    process.env.APP_DIST_DIR = fakeDist;
+    assert.equal(getWritableRootDir(), fakeRoot);
+    assert.equal(getLocalDataDir(), path.join(fakeRoot, '.local-data'));
+    assert.equal(getEnvFilePath(), path.join(fakeRoot, '.env'));
+    assert.equal(getDistDir(), fakeDist);
   } finally {
     if (prevDataRoot === undefined) delete process.env.APP_DATA_ROOT;
     else process.env.APP_DATA_ROOT = prevDataRoot;

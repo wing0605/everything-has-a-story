@@ -8,10 +8,11 @@ const npxCmd = isWin ? 'npx.cmd' : 'npx';
 
 function runStep(label, cmd, args) {
   console.log(`\n==> ${label}`);
+  const needsShell = isWin && cmd.toLowerCase().endsWith('.cmd');
   const result = spawnSync(cmd, args, {
     cwd: rootDir,
     stdio: 'inherit',
-    shell: isWin,
+    shell: needsShell,
   });
   if (result.status !== 0) {
     console.error(`[build-electron-exe] Failed at step: ${label}`);
