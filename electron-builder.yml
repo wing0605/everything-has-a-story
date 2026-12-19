@@ -3,6 +3,7 @@ productName: 万物皆可故事
 electronVersion: 33.2.1
 asar: false
 compression: normal
+publish: null
 
 directories:
   output: release/electron
@@ -10,6 +11,8 @@ directories:
 extraMetadata:
   name: everything-has-a-story-desktop
   version: 1.0.0
+  description: 万物皆可故事 · 公众号全流程创作工作台
+  author: Everything Has A Story
   main: electron/main.cjs
 
 files:

@@ -31,6 +31,8 @@ runStep('3/3 打包 Windows Electron 安装版 + 桌面便携版 .exe', npxCmd, 
   'electron-builder.yml',
   '--win',
   '--x64',
+  '--publish',
+  'never',
 ]);
 
 console.log(`\n✅ Electron 桌面客户端打包完成，产物位于：${path.resolve(rootDir, 'release', 'electron')}`);

@@ -77,4 +77,5 @@ jobs:
           name: windows-electron-desktop-exe
           path: |
             release/electron/*.exe
+            !release/electron/__uninstaller*.exe
           if-no-files-found: error
