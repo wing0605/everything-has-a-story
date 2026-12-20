@@ -24,12 +24,19 @@ import {
   streamUnifiedLLM,
   generateImageUnified,
   detectProviderModels,
+  queryProviderBalance,
   extractJsonFromText,
   formatApiError,
   DEFAULT_GEMINI_TEXT_MODEL,
   DEFAULT_GEMINI_IMAGE_MODEL,
   type UniversalApiConfig,
 } from './server/services/llm.js';
+import {
+  getUsageSummary,
+  updateUsagePricing,
+  clearUsageRecords,
+  DEFAULT_PRICING_CONFIG,
+} from './server/services/usageTracker.js';
 import {
   LOCAL_IMAGES_DIR,
   readLocalDb,
@@ -175,6 +182,8 @@ app.post('/api/config/test', async (req: Request, res: Response) => {
       prompt: '请仅回复两个字：正常',
       useSearch: false,
       apiConfig,
+      usageAction: 'config-test',
+      usageActionLabel: '接口连通测试',
     });
     return res.json({
       success: true,
@@ -186,6 +195,73 @@ app.post('/api/config/test', async (req: Request, res: Response) => {
       success: false,
       error: formatted.message,
     });
+  }
+});
+
+// -------------------------------------------------------------
+// Live Provider Balance Query & Local Token/Image Usage Analytics
+// -------------------------------------------------------------
+app.post('/api/config/balance', async (req: Request, res: Response) => {
+  const { baseUrl, apiKey, provider } = req.body as {
+    baseUrl?: string;
+    apiKey?: string;
+    provider?: 'universal' | 'gemini';
+  };
+  try {
+    const balance = await queryProviderBalance({ baseUrl, apiKey, provider });
+    return res.json({ success: true, balance });
+  } catch (error: any) {
+    const formatted = formatApiError(error);
+    return res.status(formatted.status === 500 ? 400 : formatted.status).json({
+      success: false,
+      error: error?.message || formatted.message || '账号余额查询失败',
+    });
+  }
+});
+
+app.get('/api/usage', async (_req: Request, res: Response) => {
+  try {
+    const summary = await getUsageSummary();
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || '读取用量统计失败' });
+  }
+});
+
+app.put('/api/usage/pricing', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as Record<string, any>;
+  try {
+    await updateUsagePricing({
+      usdToCnyRate: body.usdToCnyRate,
+      defaultInputPer1MCny: body.defaultInputPer1MCny,
+      defaultOutputPer1MCny: body.defaultOutputPer1MCny,
+      defaultPerImageCny: body.defaultPerImageCny,
+      modelRules: Array.isArray(body.modelRules) ? body.modelRules : undefined,
+    });
+    const summary = await getUsageSummary();
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || '更新单价配置失败' });
+  }
+});
+
+app.post('/api/usage/pricing/reset', async (_req: Request, res: Response) => {
+  try {
+    await updateUsagePricing(DEFAULT_PRICING_CONFIG);
+    const summary = await getUsageSummary();
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || '重置单价配置失败' });
+  }
+});
+
+app.delete('/api/usage', async (_req: Request, res: Response) => {
+  try {
+    await clearUsageRecords();
+    const summary = await getUsageSummary();
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || '清空用量记录失败' });
   }
 });
 
@@ -255,6 +331,8 @@ ${modeInfo.writeRules}${personaText}`;
       prompt,
       systemInstruction,
       apiConfig,
+      usageAction: 'quick-draft',
+      usageActionLabel: '一句话成稿',
     });
     const parsed = extractJsonFromText(text);
     if (parsed?.title && parsed?.content) {
@@ -376,6 +454,8 @@ app.post('/api/search-trends', async (req: Request, res: Response) => {
       prompt,
       useSearch: false,
       apiConfig,
+      usageAction: 'search-trends',
+      usageActionLabel: '热点选题归纳',
     });
 
     const webSources = (searchRes?.items || [])
@@ -484,6 +564,8 @@ ${modeInfo.anglesHint}
       systemInstruction: modeInfo.adaptSystem + formatPersonaPrompt(persona),
       seed: 42,
       apiConfig,
+      usageAction: 'adapt-story',
+      usageActionLabel: '三视角改编',
     });
 
     const parsed = extractJsonFromText(text);
@@ -546,6 +628,8 @@ ${isTutorial ? '目标人群与痛点' : '主角及设定'}：${selectedAngle.pr
     const { text } = await callUnifiedLLM({
       prompt,
       apiConfig,
+      usageAction: 'generate-outline',
+      usageActionLabel: '四幕细纲',
     });
 
     const parsed = extractJsonFromText(text);
@@ -596,6 +680,8 @@ app.post('/api/write-story', async (req: Request, res: Response) => {
       prompt,
       systemInstruction,
       apiConfig,
+      usageAction: 'write-story',
+      usageActionLabel: '正文生成',
     });
     return res.json({ success: true, content: text });
   } catch (error: any) {
@@ -619,6 +705,8 @@ app.post('/api/write-story-stream', async (req: Request, res: Response) => {
       prompt,
       systemInstruction,
       apiConfig,
+      usageAction: 'write-story-stream',
+      usageActionLabel: '流式正文写作',
       onChunk: (delta) => {
         res.write(`data: ${JSON.stringify({ delta })}\n\n`);
       },
@@ -663,6 +751,8 @@ ${instruction}
     const { text } = await callUnifiedLLM({
       prompt,
       apiConfig,
+      usageAction: 'polish-paragraph',
+      usageActionLabel: '段落润色',
     });
     return res.json({ success: true, polishedText: text.trim() });
   } catch (error: any) {
@@ -715,6 +805,8 @@ ${(storyContent || '').slice(0, 1500)}
     const { text } = await callUnifiedLLM({
       prompt,
       apiConfig,
+      usageAction: 'plan-illustrations',
+      usageActionLabel: '插图提示词策划',
     });
 
     const parsed = extractJsonFromText(text);
@@ -734,7 +826,14 @@ app.post('/api/generate-image-ai', async (req: Request, res: Response) => {
   };
 
   try {
-    const rawImageUrl = await generateImageUnified({ promptEn, promptZh, aspectRatio, apiConfig });
+    const rawImageUrl = await generateImageUnified({
+      promptEn,
+      promptZh,
+      aspectRatio,
+      apiConfig,
+      usageAction: 'generate-image-ai',
+      usageActionLabel: 'AI 插图生成',
+    });
     const finalUrl = rawImageUrl.startsWith('data:image/')
       ? await saveDataUrlToLocalDisk(rawImageUrl, 'ai')
       : rawImageUrl;
@@ -810,6 +909,8 @@ ${(storyContent || '').slice(0, 2500)}
     const { text } = await callUnifiedLLM({
       prompt,
       apiConfig,
+      usageAction: 'pre-publish-audit',
+      usageActionLabel: '发布前体检',
     });
 
     const parsed = extractJsonFromText(text);
@@ -860,7 +961,12 @@ ${excerpt.slice(0, 1200)}
   { "styleId": "counter_intuitive", "styleName": "打破认知/数据反差", "tip": "用一个反常识事实或具体数字账目击穿读者惯性思维", "text": "改写后的开头正文" },
   { "styleId": "extreme_dilemma", "styleName": "极端困境/细节特写", "tip": "把镜头直接推到人物手头最具体窘迫或紧张的一瞬", "text": "改写后的开头正文" }
 ]`;
-      const { text } = await callUnifiedLLM({ prompt, apiConfig });
+      const { text } = await callUnifiedLLM({
+        prompt,
+        apiConfig,
+        usageAction: 'writing-coach-opening',
+        usageActionLabel: '习作·黄金开头',
+      });
       const parsed = extractJsonFromText(text);
       return res.json({ success: true, result: Array.isArray(parsed) ? parsed : [] });
     }
@@ -882,7 +988,12 @@ ${excerpt}
     "insertText": "可直接插入文中的短句或 ### 小标题（含一行过渡句）"
   }
 ]`;
-      const { text } = await callUnifiedLLM({ prompt, apiConfig });
+      const { text } = await callUnifiedLLM({
+        prompt,
+        apiConfig,
+        usageAction: 'writing-coach-rhythm',
+        usageActionLabel: '习作·节奏路标',
+      });
       const parsed = extractJsonFromText(text);
       return res.json({ success: true, result: Array.isArray(parsed) ? parsed : [] });
     }
@@ -902,7 +1013,12 @@ ${excerpt.slice(0, 1500)}
   { "formula": "公式4：具体数字 + 反差结果", "title": "标题文本", "reason": "为什么吸引点击" },
   { "formula": "公式5：人生困境/两难选择 + 留白悬念", "title": "标题文本", "reason": "为什么吸引点击" }
 ]`;
-      const { text } = await callUnifiedLLM({ prompt, apiConfig });
+      const { text } = await callUnifiedLLM({
+        prompt,
+        apiConfig,
+        usageAction: 'writing-coach-headlines',
+        usageActionLabel: '习作·标题公式',
+      });
       const parsed = extractJsonFromText(text);
       return res.json({ success: true, result: Array.isArray(parsed) ? parsed : [] });
     }
@@ -921,7 +1037,12 @@ ${excerpt}
     "reason": "加粗理由（如：情绪转折点 / 真实账目结论 / 人物微动作金句）"
   }
 ]`;
-      const { text } = await callUnifiedLLM({ prompt, apiConfig });
+      const { text } = await callUnifiedLLM({
+        prompt,
+        apiConfig,
+        usageAction: 'writing-coach-bold',
+        usageActionLabel: '习作·金句加粗',
+      });
       const parsed = extractJsonFromText(text);
       return res.json({ success: true, result: Array.isArray(parsed) ? parsed : [] });
     }
@@ -1322,6 +1443,13 @@ export async function startServer(options: StartServerOptions = {}) {
 
   if (!routesFinalized) {
     routesFinalized = true;
+    app.all('/api/*', (_req: Request, res: Response) => {
+      res.status(404).json({
+        success: false,
+        error: '服务端未找到对应 API 路由，请刷新页面或重启本地服务后重试。',
+      });
+    });
+
     if (!isProd) {
       const viteModuleName = 'vite';
       const { createServer: createViteServer } = await import(viteModuleName);

@@ -11,6 +11,7 @@ import { QuickDraftModal } from './components/layout/QuickDraftModal';
 import { OnboardingModal } from './components/layout/OnboardingModal';
 import { PersonaModal } from './components/layout/PersonaModal';
 import { WeChatDraftPushModal } from './components/layout/WeChatDraftPushModal';
+import { UsageStatsModal } from './components/layout/UsageStatsModal';
 import { Module1TrendHunter } from './components/modules/Module1TrendHunter';
 import { Module2StoryWriter } from './components/modules/Module2StoryWriter';
 import { Module3IllustrationStudio } from './components/modules/Module3IllustrationStudio';
@@ -26,6 +27,7 @@ const WorkbenchContent: React.FC = () => {
   const [isQuickDraftOpen, setIsQuickDraftOpen] = useState(false);
   const [isPersonaOpen, setIsPersonaOpen] = useState(false);
   const [isWeChatPushOpen, setIsWeChatPushOpen] = useState(false);
+  const [isUsageOpen, setIsUsageOpen] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
     try {
       const dismissed = localStorage.getItem('onboarding_dismissed_v1') === 'true';
@@ -61,6 +63,7 @@ const WorkbenchContent: React.FC = () => {
       <Header
         onToggleDrafts={() => setIsDraftsOpen(true)}
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
+        onOpenUsage={() => setIsUsageOpen(true)}
         onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
         onOpenAccount={() => setIsAccountOpen(true)}
         onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
@@ -90,6 +93,7 @@ const WorkbenchContent: React.FC = () => {
         <div className="hidden lg:block lg:h-full shrink-0">
           <Sidebar
             onOpenApiConfig={() => setIsApiConfigOpen(true)}
+            onOpenUsage={() => setIsUsageOpen(true)}
             onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
             onOpenPersona={() => setIsPersonaOpen(true)}
             onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
@@ -142,6 +146,11 @@ const WorkbenchContent: React.FC = () => {
         isOpen={isWeChatPushOpen}
         onClose={() => setIsWeChatPushOpen(false)}
         onSwitchToManualCopy={() => setActiveStep(5)}
+      />
+      <UsageStatsModal
+        isOpen={isUsageOpen}
+        onClose={() => setIsUsageOpen(false)}
+        onOpenApiConfig={() => setIsApiConfigOpen(true)}
       />
       <OnboardingModal
         isOpen={isOnboardingOpen}

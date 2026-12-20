@@ -284,7 +284,13 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
         }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { success: false, error: `生图接口返回异常 (${res.status})，请检查生图接口配置` };
+      }
       if (data.success && data.imageUrl) {
         updateProject((prev) => ({
           ...prev,

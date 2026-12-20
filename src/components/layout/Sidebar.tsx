@@ -14,14 +14,16 @@ import {
   GitBranch,
   Sparkles,
   Send,
+  BarChart3,
 } from 'lucide-react';
 
 export const Sidebar: React.FC<{
   onOpenApiConfig?: () => void;
+  onOpenUsage?: () => void;
   onOpenGitHubSync?: () => void;
   onOpenPersona?: () => void;
   onOpenWeChatPush?: () => void;
-}> = ({ onOpenApiConfig, onOpenGitHubSync, onOpenPersona, onOpenWeChatPush }) => {
+}> = ({ onOpenApiConfig, onOpenUsage, onOpenGitHubSync, onOpenPersona, onOpenWeChatPush }) => {
   const {
     currentProject,
     activeStep,
@@ -203,6 +205,24 @@ export const Sidebar: React.FC<{
             </div>
             <div className="text-2xs text-stone-500 font-mono truncate">
               {apiConfig.provider === 'universal' ? `${apiConfig.textModel}` : `Gemini · ${apiConfig.textModel}`}
+            </div>
+          </button>
+        )}
+
+        {onOpenUsage && (
+          <button
+            onClick={onOpenUsage}
+            className="w-full px-3.5 py-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
+              <span className="flex items-center gap-1.5">
+                <BarChart3 className="w-3.5 h-3.5 text-amber-600" />
+                <span>AI 用量与费用</span>
+              </span>
+              <span className="text-amber-600">余额/明细</span>
+            </div>
+            <div className="text-2xs text-stone-500 truncate">
+              实时统计 Token、生图张数与单价
             </div>
           </button>
         )}

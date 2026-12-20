@@ -10,7 +10,21 @@ import {
   classifyDiscoveredModel,
   inferEffectiveProvider,
   assertSafeApiEndpointUrl,
+  queryProviderBalance,
+  resolveImageGenerationPlan,
+  extractImageFromChatCompletion,
+  extractImageFromGeminiResponse,
+  formatApiError,
 } from '../server/services/llm.js';
+import {
+  DEFAULT_PRICING_CONFIG,
+  calculateRecordCostCny,
+  estimateRoughTokensFromText,
+  recordAiUsage,
+  updateUsagePricing,
+  getUsageSummary,
+  clearUsageRecords,
+} from '../server/services/usageTracker.js';
 import {
   upsertLocalEnvVars,
   readLocalEnvVar,
@@ -455,6 +469,253 @@ test('Git temporary token auth strips URL credentials, scopes extraheader to ori
   );
   assert.ok(!redacted.includes('ghp_SuperSecretToken999'));
   assert.ok(redacted.includes('***'));
+});
+
+test('usageTracker computes exact/model/image/free costs, persists records, recalculates pricing, and clears cleanly', async () => {
+  // 1. Official reportedCostUsd takes priority over rule estimate
+  const exactCost = calculateRecordCostCny(
+    {
+      kind: 'text',
+      provider: 'OpenRouter',
+      model: 'openai/gpt-4o',
+      promptTokens: 1000,
+      completionTokens: 500,
+      imageCount: 0,
+      reportedCostUsd: 0.01,
+    },
+    DEFAULT_PRICING_CONFIG
+  );
+  assert.equal(exactCost, 0.0725);
+
+  // 2. Local Ollama is always free
+  const ollamaCost = calculateRecordCostCny(
+    {
+      kind: 'text',
+      provider: '本地 Ollama',
+      model: 'qwen2.5:14b',
+      promptTokens: 50000,
+      completionTokens: 10000,
+      imageCount: 0,
+    },
+    DEFAULT_PRICING_CONFIG
+  );
+  assert.equal(ollamaCost, 0);
+
+  // 3. Model-specific pricing (deepseek-chat: 2 CNY/1M in, 8 CNY/1M out)
+  const deepseekCost = calculateRecordCostCny(
+    {
+      kind: 'text',
+      provider: 'DeepSeek',
+      model: 'deepseek-chat',
+      promptTokens: 500_000,
+      completionTokens: 250_000,
+      imageCount: 0,
+    },
+    DEFAULT_PRICING_CONFIG
+  );
+  assert.equal(deepseekCost, 3);
+
+  // 4. Image model pricing (Kolors: 0.05 CNY/img)
+  const imgCost = calculateRecordCostCny(
+    {
+      kind: 'image',
+      provider: '硅基流动 SiliconFlow',
+      model: 'Kwai-Kolors/Kolors',
+      promptTokens: 0,
+      completionTokens: 0,
+      imageCount: 2,
+    },
+    DEFAULT_PRICING_CONFIG
+  );
+  assert.equal(imgCost, 0.1);
+
+  assert.ok(estimateRoughTokensFromText('这是一段用于测试的中文公众号文章段落') > 10);
+
+  // 5. Persisted store lifecycle in isolated temp path
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'story-usage-test-'));
+  const tmpUsageFile = path.join(tmpDir, 'ai-usage-log.json');
+  try {
+    await recordAiUsage(
+      {
+        action: 'write-story',
+        actionLabel: '正文生成',
+        kind: 'text',
+        provider: 'DeepSeek',
+        model: 'deepseek-chat',
+        promptTokens: 100_000,
+        completionTokens: 50_000,
+        usageSource: 'api',
+      },
+      tmpUsageFile
+    );
+    await recordAiUsage(
+      {
+        action: 'generate-image-ai',
+        actionLabel: 'AI 插图生成',
+        kind: 'image',
+        provider: '硅基流动 SiliconFlow',
+        model: 'Kwai-Kolors/Kolors',
+        imageCount: 1,
+        usageSource: 'api',
+      },
+      tmpUsageFile
+    );
+
+    const summary = await getUsageSummary(tmpUsageFile);
+    assert.equal(summary.today.calls, 2);
+    assert.equal(summary.today.apiVerifiedCalls, 2);
+    assert.equal(summary.today.totalTokens, 150_000);
+    assert.equal(summary.today.imageCount, 1);
+    assert.equal(summary.byModel.length, 2);
+    // 0.1M * 2 + 0.05M * 8 = 0.6 CNY + 0.05 CNY = 0.65 CNY
+    assert.equal(summary.today.estimatedCostCny, 0.65);
+
+    // Updating pricing retroactively recalculates existing records
+    await updateUsagePricing(
+      {
+        modelRules: [
+          { pattern: 'deepseek', label: 'DeepSeek Custom', inputPer1MCny: 10, outputPer1MCny: 20, perImageCny: 0 },
+          { pattern: 'kolors', label: 'Kolors Custom', inputPer1MCny: 0, outputPer1MCny: 0, perImageCny: 0.2 },
+        ],
+      },
+      tmpUsageFile
+    );
+    const updated = await getUsageSummary(tmpUsageFile);
+    // 0.1M * 10 + 0.05M * 20 = 2.0 + 0.2 = 2.2 CNY
+    assert.equal(updated.today.estimatedCostCny, 2.2);
+
+    await clearUsageRecords(tmpUsageFile);
+    const cleared = await getUsageSummary(tmpUsageFile);
+    assert.equal(cleared.allTime.calls, 0);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('queryProviderBalance honestly reports unsupported providers without making network calls', async () => {
+  const res = await queryProviderBalance({
+    provider: 'universal',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-test-placeholder',
+  });
+  assert.equal(res.supported, false);
+  assert.equal(res.providerHint, 'OpenAI');
+  assert.ok(res.message.includes('未开放'));
+});
+
+test('resolveImageGenerationPlan guards text-only providers, routes Gemini OpenAI-compat natively, and adds /v1 fallback', () => {
+  // DeepSeek without imageEndpoint and without server GEMINI_API_KEY -> unsupported_text_only
+  const dsPlan = resolveImageGenerationPlan(
+    { provider: 'universal', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds', imageModel: 'dall-e-3' },
+    {}
+  );
+  assert.equal(dsPlan.mode, 'unsupported_text_only');
+  if (dsPlan.mode === 'unsupported_text_only') {
+    assert.equal(dsPlan.providerName, 'DeepSeek');
+  }
+
+  // DeepSeek without imageEndpoint when server has GEMINI_API_KEY -> auto-routes to native Gemini image model
+  const dsWithGeminiFallback = resolveImageGenerationPlan(
+    { provider: 'universal', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds', imageModel: 'dall-e-3' },
+    { GEMINI_API_KEY: 'AIzaTestServerKey' }
+  );
+  assert.equal(dsWithGeminiFallback.mode, 'gemini');
+  if (dsWithGeminiFallback.mode === 'gemini') {
+    assert.equal(dsWithGeminiFallback.apiKey, 'AIzaTestServerKey');
+    assert.ok(dsWithGeminiFallback.model.startsWith('gemini'));
+  }
+
+  // Gemini OpenAI-compat Base URL routes to native Gemini image generation
+  const geminiCompat = resolveImageGenerationPlan(
+    {
+      provider: 'universal',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      apiKey: 'AIzaUserKey',
+      imageModel: 'dall-e-3',
+    },
+    {}
+  );
+  assert.equal(geminiCompat.mode, 'gemini');
+  if (geminiCompat.mode === 'gemini') {
+    assert.equal(geminiCompat.apiKey, 'AIzaUserKey');
+    assert.ok(geminiCompat.model.startsWith('gemini'));
+  }
+
+  // Custom imageEndpoint without /v1 prioritizes /v1/images/generations first (avoids relay SPA HTML)
+  const customImg = resolveImageGenerationPlan(
+    {
+      provider: 'universal',
+      baseUrl: 'https://api.deepseek.com/v1',
+      imageEndpoint: 'https://relay.example.com',
+      imageApiKey: 'sk-relay',
+      imageModel: 'gpt-4o-image',
+    },
+    {}
+  );
+  assert.equal(customImg.mode, 'openai_compat');
+  if (customImg.mode === 'openai_compat') {
+    assert.deepEqual(customImg.candidateEndpoints, [
+      'https://relay.example.com/v1/images/generations',
+      'https://relay.example.com/images/generations',
+    ]);
+    assert.deepEqual(customImg.chatEndpoints, [
+      'https://relay.example.com/v1/chat/completions',
+      'https://relay.example.com/chat/completions',
+    ]);
+    assert.equal(customImg.preferChatFirst, true);
+  }
+
+  // Third-party relay with Gemini image model also builds Gemini HTTP fallback endpoint
+  const relayGemini = resolveImageGenerationPlan(
+    {
+      provider: 'universal',
+      baseUrl: 'https://relay.example.com/v1',
+      apiKey: 'sk-relay',
+      imageModel: 'gemini-2.5-flash-image-preview',
+    },
+    {}
+  );
+  assert.equal(relayGemini.mode, 'openai_compat');
+  if (relayGemini.mode === 'openai_compat') {
+    assert.equal(relayGemini.preferChatFirst, true);
+    assert.equal(
+      relayGemini.geminiHttpEndpoint,
+      'https://relay.example.com/v1beta/models/gemini-2.5-flash-image-preview:generateContent'
+    );
+  }
+
+  // Chat completion image extraction supports markdown URLs, data URIs, message.images, and rejects javascript:
+  assert.equal(
+    extractImageFromChatCompletion({
+      choices: [{ message: { content: '已生成图片：\n![cover](https://cdn.relay.example.com/out/1.png)' } }],
+    }),
+    'https://cdn.relay.example.com/out/1.png'
+  );
+  assert.equal(
+    extractImageFromChatCompletion({
+      choices: [{ message: { images: [{ image_url: { url: 'https://cdn.relay.example.com/2.webp' } }] } }],
+    }),
+    'https://cdn.relay.example.com/2.webp'
+  );
+  assert.equal(
+    extractImageFromChatCompletion({
+      choices: [{ message: { content: '![bad](javascript:alert(1))' } }],
+    }),
+    null
+  );
+  assert.equal(
+    extractImageFromGeminiResponse({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AAAA' } }] } }],
+    }),
+    'data:image/png;base64,AAAA'
+  );
+
+  // formatApiError preserves rich diagnostic text instead of replacing it with generic 404
+  const formatted = formatApiError(
+    new Error('开放生图接口错误 (404): 当前地址（DeepSeek）未提供 /images/generations 生图接口')
+  );
+  assert.equal(formatted.status, 404);
+  assert.ok(formatted.message.includes('未提供 /images/generations'));
 });
 
 

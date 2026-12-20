@@ -10,11 +10,13 @@ import {
   User,
   Zap,
   HelpCircle,
+  BarChart3,
 } from 'lucide-react';
 
 export const Header: React.FC<{
   onToggleDrafts: () => void;
   onOpenApiConfig: () => void;
+  onOpenUsage: () => void;
   onOpenGitHubSync: () => void;
   onOpenAccount: () => void;
   onOpenQuickDraft: () => void;
@@ -24,6 +26,7 @@ export const Header: React.FC<{
 }> = ({
   onToggleDrafts,
   onOpenApiConfig,
+  onOpenUsage,
   onOpenGitHubSync,
   onOpenAccount,
   onOpenQuickDraft,
@@ -111,6 +114,14 @@ export const Header: React.FC<{
           >
             <KeyRound className={`w-3.5 h-3.5 ${apiConfig.apiKey ? 'text-emerald-600' : 'text-amber-600'}`} />
             <span className="hidden md:inline">{apiConfig.apiKey ? 'AI 已就绪' : '填 AI 密钥'}</span>
+          </button>
+
+          <button
+            onClick={onOpenUsage}
+            className="p-1.5 text-stone-600 hover:text-amber-700 dark:text-stone-400 dark:hover:text-amber-400 rounded-lg border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 transition-colors shrink-0"
+            title="查看 AI Token 用量、生图费用与账号余额"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
           </button>
 
           <button

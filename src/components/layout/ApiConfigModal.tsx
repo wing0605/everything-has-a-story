@@ -46,6 +46,24 @@ interface DiscoveryState {
 
 type ModalTab = 'model' | 'media_search' | 'advanced';
 
+async function parseApiJsonSafe(res: Response): Promise<any> {
+  const text = await res.text();
+  if (!text.trim()) {
+    return { success: false, error: `服务端返回空响应 (${res.status})` };
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (/^\s*<!doctype|^\s*<html/i.test(text)) {
+      return {
+        success: false,
+        error: '服务端返回了 HTML 网页而非 JSON，请确认本地后端服务已启动（如刚更新代码请重启服务或刷新页面）。',
+      };
+    }
+    return { success: false, error: `返回内容解析失败 (${res.status})：${text.slice(0, 120)}` };
+  }
+}
+
 const PLATFORM_QUICK_FILLS: {
   label: string;
   provider: 'universal' | 'gemini';
@@ -266,7 +284,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
           timeoutMs: 15000,
         }),
       });
-      const data = await res.json();
+      const data = await parseApiJsonSafe(res);
       if (!res.ok || !data?.success) {
         setDetectError(data?.error || '未能拉取模型列表，请检查接口地址与 API Key');
         return;
@@ -328,7 +346,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
           timeoutMs: 15000,
         }),
       });
-      const data = await res.json();
+      const data = await parseApiJsonSafe(res);
       if (!res.ok || !data?.success) {
         setImageDetectMsg({ ok: false, msg: data?.error || '检测生图模型失败' });
         return;
@@ -365,7 +383,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiConfig: draftConfig }),
       });
-      const data = await res.json();
+      const data = await parseApiJsonSafe(res);
       if (data.success) {
         setTestResult({ ok: true, msg: data.message || '接口连通正常' });
       } else {
@@ -394,7 +412,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
           },
         }),
       });
-      const data = await res.json();
+      const data = await parseApiJsonSafe(res);
       if (data.success) {
         setSearchTestResult({ ok: true, msg: data.message || '搜索工具连通正常' });
       } else {
@@ -706,7 +724,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-800 dark:text-stone-200">
                     <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
-                    <span>AI 配图接口（可选，留空自动复用主接口）</span>
+                    <span>AI 配图接口（独立配置或复用主接口）</span>
                   </div>
                   <button
                     type="button"
@@ -719,10 +737,56 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                   </button>
                 </div>
 
+                {!draftConfig.imageEndpoint &&
+                  /(deepseek\.com|moonshot\.|11434|1234|groq\.com)/i.test(draftConfig.baseUrl || '') && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/70 text-2xs text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                      <span>
+                        当前主接口仅提供文本模型，无法直接 AI 生图。请点下方快捷填入独立生图服务（如硅基流动 / OpenAI / Gemini），或在配图页使用免费文字封面。
+                      </span>
+                    </div>
+                  )}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-2xs text-stone-400 mr-0.5">快捷填入生图：</span>
+                  {[
+                    {
+                      label: '硅基流动 Kolors',
+                      imageEndpoint: 'https://api.siliconflow.cn/v1/images/generations',
+                      imageModel: 'Kwai-Kolors/Kolors',
+                    },
+                    {
+                      label: 'OpenAI DALL-E 3',
+                      imageEndpoint: 'https://api.openai.com/v1/images/generations',
+                      imageModel: 'dall-e-3',
+                    },
+                    {
+                      label: 'Gemini 原生生图',
+                      imageEndpoint: 'https://generativelanguage.googleapis.com',
+                      imageModel: 'gemini-2.5-flash-image-preview',
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          imageEndpoint: preset.imageEndpoint,
+                          imageModel: preset.imageModel,
+                        }))
+                      }
+                      className="px-2 py-1 text-2xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:border-amber-500 transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-2xs font-medium text-stone-600 dark:text-stone-400 block mb-1">
-                      生图接口地址（填 Base URL 或完整地址）
+                      生图接口地址（留空自动复用主中转站）
                     </label>
                     <input
                       type="text"
@@ -730,7 +794,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                       onChange={(e) =>
                         setDraftConfig((prev) => ({ ...prev, imageEndpoint: e.target.value }))
                       }
-                      placeholder="留空复用主接口 /images/generations"
+                      placeholder="留空复用主接口，或填中转站 Base URL / 完整路径"
                       className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
                   </div>
@@ -743,11 +807,14 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                       type="text"
                       value={draftConfig.imageModel || ''}
                       onChange={(e) => setDraftConfig((prev) => ({ ...prev, imageModel: e.target.value }))}
-                      placeholder="Kwai-Kolors/Kolors 或 dall-e-3"
+                      placeholder="如 dall-e-3 / flux / gpt-4o-image / gemini-2.5-flash-image"
                       className="w-full px-3 py-2 text-xs font-mono bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
                   </div>
                 </div>
+                <p className="text-2xs text-stone-400">
+                  已自动兼容第三方中转站的 /v1/images/generations、对话生图（/v1/chat/completions）与 Gemini 中转协议。
+                </p>
 
                 <div>
                   <label className="text-2xs font-medium text-stone-600 dark:text-stone-400 block mb-1">
