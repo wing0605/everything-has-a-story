@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { STYLE_MODES } from '../../data/defaultData';
 import {
@@ -15,6 +15,7 @@ import {
   Sparkles,
   Send,
   BarChart3,
+  FileUp,
 } from 'lucide-react';
 
 export const Sidebar: React.FC<{
@@ -23,7 +24,15 @@ export const Sidebar: React.FC<{
   onOpenGitHubSync?: () => void;
   onOpenPersona?: () => void;
   onOpenWeChatPush?: () => void;
-}> = ({ onOpenApiConfig, onOpenUsage, onOpenGitHubSync, onOpenPersona, onOpenWeChatPush }) => {
+  onOpenImportDoc?: () => void;
+}> = ({
+  onOpenApiConfig,
+  onOpenUsage,
+  onOpenGitHubSync,
+  onOpenPersona,
+  onOpenWeChatPush,
+  onOpenImportDoc,
+}) => {
   const {
     currentProject,
     activeStep,
@@ -34,6 +43,33 @@ export const Sidebar: React.FC<{
     isProMode,
     persona,
   } = useStory();
+
+  const [pendingScheduleCount, setPendingScheduleCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadSchedules = async () => {
+      try {
+        const res = await fetch('/api/wechat/schedules');
+        const text = await res.text();
+        const data = JSON.parse(text);
+        if (active && res.ok && data?.success) {
+          setPendingScheduleCount(Number(data.pendingCount) || 0);
+        }
+      } catch {
+        // silent fallback
+      }
+    };
+    void loadSchedules();
+    const timer = window.setInterval(loadSchedules, 20000);
+    const onRefresh = () => void loadSchedules();
+    window.addEventListener('wechat-schedules-changed', onRefresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('wechat-schedules-changed', onRefresh);
+    };
+  }, []);
 
   const draft = currentProject.storyDraft;
   const illustrations = currentProject.illustrations || [];
@@ -161,14 +197,36 @@ export const Sidebar: React.FC<{
                 <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>微信草稿箱直推</span>
               </span>
-              <span className="text-emerald-700 dark:text-emerald-400">
-                {currentProject.wechatDraft?.mediaId ? '覆盖更新' : '一键推送'}
+              <span className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                {pendingScheduleCount > 0
+                  ? `待定时 ${pendingScheduleCount} 篇`
+                  : currentProject.wechatDraft?.mediaId
+                  ? '覆盖更新'
+                  : '直推/定时'}
               </span>
             </div>
             <div className="text-2xs text-emerald-800/75 dark:text-emerald-300/75 font-mono truncate">
               {currentProject.wechatDraft?.lastPushedAt
                 ? `已同步 · ${currentProject.wechatDraft.lastPushedAt}`
-                : '自动转存封面与正文插图'}
+                : '支持立即推送与预约定时推送'}
+            </div>
+          </button>
+        )}
+
+        {onOpenImportDoc && (
+          <button
+            onClick={onOpenImportDoc}
+            className="w-full px-3.5 py-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
+              <span className="flex items-center gap-1.5">
+                <FileUp className="w-3.5 h-3.5 text-amber-600" />
+                <span>导入已有文档</span>
+              </span>
+              <span className="text-amber-600">Word / MD</span>
+            </div>
+            <div className="text-2xs text-stone-500 truncate">
+              支持 .docx / .md / .txt / 富文本粘贴
             </div>
           </button>
         )}

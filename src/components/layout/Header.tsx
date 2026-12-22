@@ -11,6 +11,7 @@ import {
   Zap,
   HelpCircle,
   BarChart3,
+  FileUp,
 } from 'lucide-react';
 
 export const Header: React.FC<{
@@ -20,6 +21,7 @@ export const Header: React.FC<{
   onOpenGitHubSync: () => void;
   onOpenAccount: () => void;
   onOpenQuickDraft: () => void;
+  onOpenImportDoc: () => void;
   onOpenOnboarding: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
@@ -30,6 +32,7 @@ export const Header: React.FC<{
   onOpenGitHubSync,
   onOpenAccount,
   onOpenQuickDraft,
+  onOpenImportDoc,
   onOpenOnboarding,
   isDark,
   onToggleTheme,
@@ -122,6 +125,15 @@ export const Header: React.FC<{
             title="查看 AI Token 用量、生图费用与账号余额"
           >
             <BarChart3 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={onOpenImportDoc}
+            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            title="导入已写好的 Word / Markdown / TXT / HTML 文档或粘贴文章"
+          >
+            <FileUp className="w-3.5 h-3.5 text-amber-600" />
+            <span className="hidden sm:inline">导入文档</span>
           </button>
 
           <button

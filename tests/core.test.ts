@@ -4,6 +4,22 @@ import os from 'node:os';
 import path from 'node:path';
 
 import fs from 'node:fs';
+import JSZip from 'jszip';
+import {
+  parseMarkdownDocument,
+  parsePlainTextDocument,
+  parseHtmlDocument,
+  parseDocxArrayBuffer,
+  parsePastedContent,
+} from '../src/utils/documentParser.js';
+import {
+  createScheduledDraft,
+  listScheduledDrafts,
+  updateScheduledDraft,
+  deleteScheduledDraft,
+  processDueScheduledDrafts,
+  runScheduledDraftNow,
+} from '../server/services/wechatScheduler.js';
 import {
   extractJsonFromText,
   normalizeApiBaseUrl,
@@ -717,6 +733,227 @@ test('resolveImageGenerationPlan guards text-only providers, routes Gemini OpenA
   assert.equal(formatted.status, 404);
   assert.ok(formatted.message.includes('未提供 /images/generations'));
 });
+
+test('documentParser imports Markdown, TXT, HTML (with XSS stripping), Paste, and real .docx ZIP with embedded image', async () => {
+  // 1. Markdown with YAML frontmatter + H2 heading
+  const md = parseMarkdownDocument(
+    '---\ntitle: 深夜面馆的账本\nauthor: 拾光\ndigest: 一碗面背后的城市微光\n---\n\n# 深夜面馆的账本\n\n## 第一幕\n\n凌晨两点，**热汤**还在冒泡。',
+    'story.md'
+  );
+  assert.equal(md.title, '深夜面馆的账本');
+  assert.equal(md.author, '拾光');
+  assert.equal(md.digest, '一碗面背后的城市微光');
+  assert.ok(md.content.includes('### 第一幕'));
+  assert.ok(!md.content.startsWith('# 深夜面馆的账本'));
+  assert.ok(md.wordCount > 10);
+
+  // 2. Plain TXT smart title + paragraph normalization
+  const txt = parsePlainTextDocument('普通人如何用周末写专栏\n第一段内容写得非常实在。\n第二段继续展开真实案例。', 'draft.txt');
+  assert.equal(txt.title, '普通人如何用周末写专栏');
+  assert.ok(txt.content.includes('第一段内容写得非常实在。\n\n第二段继续展开真实案例。'));
+
+  // 3. HTML sanitization & semantic Markdown conversion + embedded image extraction
+  const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const htmlDoc = parseHtmlDocument(
+    `<html><head><title>网页标题</title><script>alert("xss")</script></head><body>
+      <h1>真正的文章标题</h1>
+      <h2>核心观点</h2>
+      <p>这是一句<strong>重要金句</strong>，链接：<a href="javascript:alert(1)">坏链接</a></p>
+      <blockquote>引用段落</blockquote>
+      <img src="data:image/png;base64,${tinyPngBase64}" />
+      <iframe src="https://evil.example.com"></iframe>
+    </body></html>`,
+    'article.html'
+  );
+  assert.equal(htmlDoc.title, '真正的文章标题');
+  assert.ok(!htmlDoc.content.includes('alert('));
+  assert.ok(!htmlDoc.content.includes('<iframe'));
+  assert.ok(!htmlDoc.content.includes('javascript:'));
+  assert.ok(htmlDoc.content.includes('### 核心观点'));
+  assert.ok(htmlDoc.content.includes('**重要金句**'));
+  assert.ok(htmlDoc.content.includes('> 引用段落'));
+  assert.ok(htmlDoc.content.includes('[插图1]'));
+  assert.equal(htmlDoc.extractedImages.length, 1);
+
+  // 4. Real .docx ZIP archive built in memory with JSZip
+  const zip = new JSZip();
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+     <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+       <w:body>
+         <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Word 导入测试文章</w:t></w:r></w:p>
+         <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>实操步骤</w:t></w:r></w:p>
+         <w:p><w:r><w:t>正文支持</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>加粗重点</w:t></w:r><w:r><w:t>自动保留。</w:t></w:r></w:p>
+         <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>列表项一</w:t></w:r></w:p>
+         <w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId5"/></w:drawing></w:r></w:p>
+       </w:body>
+     </w:document>`
+  );
+  zip.file(
+    'word/_rels/document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+     <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+       <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+     </Relationships>`
+  );
+  zip.file('word/media/image1.png', Buffer.from(tinyPngBase64, 'base64'));
+  const docxBuffer = await zip.generateAsync({ type: 'uint8array' });
+
+  const docxParsed = await parseDocxArrayBuffer(docxBuffer, 'demo.docx');
+  assert.equal(docxParsed.title, 'Word 导入测试文章');
+  assert.ok(docxParsed.content.includes('### 实操步骤'));
+  assert.ok(docxParsed.content.includes('正文支持**加粗重点**自动保留。'));
+  assert.ok(docxParsed.content.includes('- 列表项一'));
+  assert.ok(docxParsed.content.includes('[插图1]'));
+  assert.equal(docxParsed.extractedImages.length, 1);
+  assert.equal(docxParsed.extractedImages[0].mimeType, 'image/png');
+
+  // 5. Rich clipboard paste prefers HTML structure
+  const pasted = parsePastedContent('纯文本', '<h1>飞书文章</h1><p>正文<strong>高亮</strong></p>');
+  assert.equal(pasted.title, '飞书文章');
+  assert.ok(pasted.content.includes('**高亮**'));
+});
+
+test('wechatScheduler validates inputs, persists tasks, reschedules, executes due jobs, and deletes cleanly', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'story-sched-test-'));
+  const storeFile = path.join(tmpDir, 'wechat-schedules.json');
+  const futureMs = Date.now() + 60 * 60_000;
+
+  try {
+    // Rejects past timestamps
+    await assert.rejects(
+      () =>
+        createScheduledDraft(
+          {
+            scheduledAtMs: Date.now() - 5000,
+            payload: {
+              title: '过期任务',
+              htmlContent: '<p>正文</p>',
+              coverImageUrl: '/local-images/cover.png',
+            },
+          },
+          storeFile
+        ),
+      /晚于当前时间/
+    );
+
+    // Rejects unsafe contentSourceUrl
+    await assert.rejects(
+      () =>
+        createScheduledDraft(
+          {
+            scheduledAtMs: futureMs,
+            payload: {
+              title: '非法链接测试',
+              htmlContent: '<p>正文</p>',
+              coverImageUrl: '/local-images/cover.png',
+              contentSourceUrl: 'javascript:alert(1)',
+            },
+          },
+          storeFile
+        ),
+      /http/
+    );
+
+    // Create two valid scheduled tasks
+    const task1 = await createScheduledDraft(
+      {
+        projectId: 'proj-1',
+        scheduledAtMs: futureMs,
+        payload: {
+          title: '明早八点定时草稿',
+          author: '专栏作者',
+          digest: '这是一条定时推送摘要',
+          htmlContent: '<p>完整排版正文</p>',
+          coverImageUrl: '/local-images/cover1.png',
+        },
+      },
+      storeFile
+    );
+    assert.equal(task1.status, 'pending');
+    assert.equal(task1.title, '明早八点定时草稿');
+    assert.equal('payload' in task1, false, 'public view must not include heavy HTML payload');
+
+    const task2 = await createScheduledDraft(
+      {
+        projectId: 'proj-2',
+        scheduledAtMs: futureMs + 60_000,
+        payload: {
+          title: '失败重试测试草稿',
+          htmlContent: '<p>正文2</p>',
+          coverImageUrl: '/local-images/cover2.png',
+        },
+      },
+      storeFile
+    );
+
+    // Reschedule task1
+    const rescheduledMs = futureMs + 30 * 60_000;
+    const updated1 = await updateScheduledDraft(task1.id, { scheduledAtMs: rescheduledMs }, storeFile);
+    assert.equal(updated1.scheduledAtMs, rescheduledMs);
+
+    // List tasks before due time
+    const listedBefore = await listScheduledDrafts(storeFile);
+    assert.equal(listedBefore.pendingCount, 2);
+    assert.equal(listedBefore.tasks.length, 2);
+
+    // Process due tasks at a future clock tick (task2 succeeds? Let's fail task2 and succeed task1)
+    const executed = await processDueScheduledDrafts(
+      async (payload) => {
+        if (payload.title === '失败重试测试草稿') {
+          return {
+            success: false,
+            error: 'IP 不在白名单',
+            whitelistIp: '1.2.3.4',
+          };
+        }
+        return {
+          success: true,
+          action: 'created',
+          mediaId: 'mock_media_id_12345',
+          thumbMediaId: 'mock_thumb_999',
+          uploadedImages: 2,
+        };
+      },
+      storeFile,
+      rescheduledMs + 1000
+    );
+
+    assert.equal(executed.length, 2);
+    const done1 = executed.find((t) => t.id === task1.id)!;
+    const fail2 = executed.find((t) => t.id === task2.id)!;
+    assert.equal(done1.status, 'succeeded');
+    assert.equal(done1.mediaId, 'mock_media_id_12345');
+    assert.equal(done1.uploadedImages, 2);
+    assert.equal(fail2.status, 'failed');
+    assert.equal(fail2.whitelistIp, '1.2.3.4');
+
+    // Run failed task2 immediately via runScheduledDraftNow -> succeeds on retry
+    const retried = await runScheduledDraftNow(
+      task2.id,
+      async () => ({
+        success: true,
+        action: 'created',
+        mediaId: 'mock_media_retry_ok',
+        uploadedImages: 0,
+      }),
+      storeFile
+    );
+    assert.equal(retried.status, 'succeeded');
+    assert.equal(retried.mediaId, 'mock_media_retry_ok');
+
+    // Delete task2
+    const removed = await deleteScheduledDraft(task2.id, storeFile);
+    assert.equal(removed, true);
+    const listedAfter = await listScheduledDrafts(storeFile);
+    assert.equal(listedAfter.tasks.length, 1);
+    assert.equal(listedAfter.pendingCount, 0);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

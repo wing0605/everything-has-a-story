@@ -16,6 +16,10 @@ import {
   Unlink,
   Wifi,
   FileText,
+  Clock,
+  Calendar,
+  Trash2,
+  Play,
 } from 'lucide-react';
 import { useStory } from '../../context/StoryContext';
 import { CoverFocusY } from '../../types/story';
@@ -55,6 +59,65 @@ interface PushResultState {
   warning?: string;
 }
 
+interface ScheduledDraftItem {
+  id: string;
+  projectId: string;
+  title: string;
+  author: string;
+  digest: string;
+  mode: 'create' | 'update';
+  scheduledAtMs: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  executedAtMs?: number;
+  mediaId?: string;
+  thumbMediaId?: string;
+  uploadedImages?: number;
+  action?: 'created' | 'updated';
+  warning?: string;
+  errorMessage?: string;
+  whitelistIp?: string | null;
+}
+
+function toDatetimeLocalValue(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDateTimeCn(ms?: number): string {
+  if (!ms) return '--';
+  return new Date(ms).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatCountdown(targetMs: number, nowMs: number): string {
+  const diff = targetMs - nowMs;
+  if (diff <= 0) return '即将执行';
+  const mins = Math.ceil(diff / 60_000);
+  if (mins < 60) return `${mins} 分钟后`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return remMins > 0 ? `${hours} 小时 ${remMins} 分后` : `${hours} 小时后`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days} 天 ${remHours} 小时后` : `${days} 天后`;
+}
+
+async function parseJsonSafe(res: Response): Promise<any> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { success: false, error: `服务端返回非 JSON 响应 (HTTP ${res.status})` };
+  }
+}
+
 const ENV_SNIPPET = `WECHAT_APP_ID=你的公众号AppID\nWECHAT_APP_SECRET=你的公众号AppSecret`;
 
 const FOCUS_OBJECT_POS: Record<CoverFocusY, string> = {
@@ -76,7 +139,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   onSwitchToManualCopy,
 }) => {
   const { currentProject, updateProject } = useStory();
-  const [activeTab, setActiveTab] = useState<'push' | 'remote'>('push');
+  const [activeTab, setActiveTab] = useState<'push' | 'schedules' | 'remote'>('push');
 
   // Server config & connectivity status
   const [serverStatus, setServerStatus] = useState<WeChatServerStatus | null>(null);
@@ -131,6 +194,22 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   const [generatingCover, setGeneratingCover] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  // Scheduled Push state
+  const [schedules, setSchedules] = useState<ScheduledDraftItem[]>([]);
+  const [pendingScheduleCount, setPendingScheduleCount] = useState(0);
+  const [serverNowMs, setServerNowMs] = useState(() => Date.now());
+  const [loadingSchedules, setLoadingSchedules] = useState(false);
+  const [scheduleError, setScheduleError] = useState('');
+  const [scheduleDateTime, setScheduleDateTime] = useState(() =>
+    toDatetimeLocalValue(Date.now() + 30 * 60_000)
+  );
+  const [isScheduling, setIsScheduling] = useState(false);
+  const [scheduleCreatedNotice, setScheduleCreatedNotice] = useState<ScheduledDraftItem | null>(null);
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
+  const [rescheduleValue, setRescheduleValue] = useState('');
+  const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   // Sync local form fields when modal opens or project switches
   useEffect(() => {
     if (!isOpen) return;
@@ -145,6 +224,9 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     setPushMode(currentProject.wechatDraft?.mediaId ? 'update' : 'create');
     setPushError(null);
     setPushResult(null);
+    setScheduleCreatedNotice(null);
+    setScheduleError('');
+    setScheduleDateTime(toDatetimeLocalValue(Date.now() + 30 * 60_000));
     setConnFeedback(null);
   }, [isOpen, currentProject.id]);
 
@@ -226,6 +308,34 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
       setLoadingRemote(false);
     }
   }, []);
+
+  const fetchSchedules = useCallback(async (silent = false) => {
+    if (!silent) setLoadingSchedules(true);
+    setScheduleError('');
+    try {
+      const res = await fetch('/api/wechat/schedules');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || '读取定时推送队列失败');
+      }
+      setSchedules(Array.isArray(data.tasks) ? data.tasks : []);
+      setPendingScheduleCount(Number(data.pendingCount) || 0);
+      if (data.serverNowMs) setServerNowMs(Number(data.serverNowMs));
+    } catch (err: any) {
+      if (!silent) setScheduleError(err?.message || '读取定时队列失败');
+    } finally {
+      if (!silent) setLoadingSchedules(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void fetchSchedules(false);
+    const timer = window.setInterval(() => {
+      void fetchSchedules(true);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, fetchSchedules]);
 
   useEffect(() => {
     if (isOpen && activeTab === 'remote' && serverStatus?.configured) {
@@ -424,6 +534,165 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     }
   };
 
+  const notifyScheduleChanged = () => {
+    window.dispatchEvent(new Event('wechat-schedules-changed'));
+  };
+
+  const applySchedulePreset = (preset: '30m' | '2h' | 'tonight20' | 'tomorrow8') => {
+    const now = new Date();
+    let target: Date;
+    if (preset === '30m') {
+      target = new Date(now.getTime() + 30 * 60_000);
+    } else if (preset === '2h') {
+      target = new Date(now.getTime() + 2 * 60 * 60_000);
+    } else if (preset === 'tonight20') {
+      target = new Date(now);
+      target.setHours(20, 0, 0, 0);
+      if (target.getTime() <= now.getTime() + 5 * 60_000) {
+        target.setDate(target.getDate() + 1);
+      }
+    } else {
+      target = new Date(now);
+      target.setDate(target.getDate() + 1);
+      target.setHours(8, 0, 0, 0);
+    }
+    setScheduleDateTime(toDatetimeLocalValue(target.getTime()));
+  };
+
+  const handleCreateSchedule = async () => {
+    setPushError(null);
+    setScheduleCreatedNotice(null);
+
+    if (!title || !limitCheck.titleOk) {
+      setPushError({ message: '文章标题不能为空且不能超过 32 字。' });
+      return;
+    }
+    if (!coverItem?.generatedImageUrl) {
+      setPushError({ message: '微信草稿箱强制要求封面图，请先点击「一键生成 900×383 封面」或前往第 3 步配图。' });
+      return;
+    }
+    if (sourceUrlInput.trim() && !/^https?:\/\//i.test(sourceUrlInput.trim())) {
+      setPushError({ message: '阅读原文链接必须以 http:// 或 https:// 开头。' });
+      return;
+    }
+
+    const parsedMs = new Date(scheduleDateTime).getTime();
+    if (!Number.isFinite(parsedMs) || parsedMs < Date.now() + 30_000) {
+      setPushError({ message: '请选择晚于当前时间至少 1 分钟的预约推送时间。' });
+      return;
+    }
+
+    persistMetaToProject();
+    setIsScheduling(true);
+
+    try {
+      const htmlContent = generateWeChatInlineHtml(currentProject, { forWeChatApi: true });
+      const targetUpdateMediaId =
+        pushMode === 'update' && currentProject.wechatDraft?.mediaId
+          ? currentProject.wechatDraft.mediaId
+          : undefined;
+
+      const res = await fetch('/api/wechat/schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: currentProject.id,
+          scheduledAtMs: parsedMs,
+          title: title.slice(0, 32),
+          author: author.slice(0, 16),
+          digest: digestInput.trim().slice(0, 120),
+          htmlContent,
+          coverImageUrl: coverItem.generatedImageUrl,
+          coverAspectRatio: coverItem.aspectRatio || '16:9',
+          coverFocusY,
+          contentSourceUrl: sourceUrlInput.trim() || undefined,
+          needOpenComment: needOpenComment ? 1 : 0,
+          onlyFansCanComment: onlyFansCanComment ? 1 : 0,
+          updateMediaId: targetUpdateMediaId,
+        }),
+      });
+
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setPushError({ message: data?.error || '创建定时推送任务失败' });
+        return;
+      }
+
+      setScheduleCreatedNotice(data.task);
+      await fetchSchedules(true);
+      notifyScheduleChanged();
+    } catch (err: any) {
+      setPushError({ message: err?.message || '网络异常，预约定时推送失败' });
+    } finally {
+      setIsScheduling(false);
+    }
+  };
+
+  const handleSaveReschedule = async (id: string) => {
+    const parsedMs = new Date(rescheduleValue).getTime();
+    if (!Number.isFinite(parsedMs)) {
+      setScheduleError('请选择有效的预约日期与时间');
+      return;
+    }
+    setScheduleError('');
+    try {
+      const res = await fetch(`/api/wechat/schedules/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scheduledAtMs: parsedMs }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setScheduleError(data?.error || '修改预约时间失败');
+        return;
+      }
+      setRescheduleId(null);
+      await fetchSchedules(true);
+      notifyScheduleChanged();
+    } catch (err: any) {
+      setScheduleError(err?.message || '修改预约时间失败');
+    }
+  };
+
+  const handleRunScheduleNow = async (id: string) => {
+    setRunningScheduleId(id);
+    setScheduleError('');
+    try {
+      const res = await fetch(`/api/wechat/schedules/${encodeURIComponent(id)}/run-now`, {
+        method: 'POST',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setScheduleError(data?.error || '立即推送执行失败');
+      }
+      await fetchSchedules(true);
+      notifyScheduleChanged();
+    } catch (err: any) {
+      setScheduleError(err?.message || '执行定时任务失败');
+    } finally {
+      setRunningScheduleId(null);
+    }
+  };
+
+  const handleDeleteSchedule = async (id: string) => {
+    setScheduleError('');
+    try {
+      const res = await fetch(`/api/wechat/schedules/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setScheduleError(data?.error || '取消定时任务失败');
+        return;
+      }
+      setConfirmDeleteId(null);
+      await fetchSchedules(true);
+      notifyScheduleChanged();
+    } catch (err: any) {
+      setScheduleError(err?.message || '取消定时任务失败');
+    }
+  };
+
   const handleBindRemoteDraft = (draft: RemoteWeChatDraftItem) => {
     updateProject((prev) => ({
       ...prev,
@@ -489,6 +758,17 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                 }`}
               >
                 推送当前文章
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('schedules')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap font-mono tabular-nums ${
+                  activeTab === 'schedules'
+                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+                }`}
+              >
+                定时队列{pendingScheduleCount > 0 ? ` (${pendingScheduleCount})` : ''}
               </button>
               <button
                 type="button"
@@ -1026,7 +1306,308 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                   </p>
                 </div>
               )}
+
+              {/* Scheduled Push Panel */}
+              <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-stone-900 dark:text-stone-100">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>预约定时推送至草稿箱</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                    {(
+                      [
+                        { id: '30m', label: '30 分钟后' },
+                        { id: '2h', label: '2 小时后' },
+                        { id: 'tonight20', label: '今晚 20:00' },
+                        { id: 'tomorrow8', label: '明早 08:00' },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applySchedulePreset(preset.id)}
+                        className="px-2 py-1 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-400 transition-colors whitespace-nowrap"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <div className="flex-1 flex items-center gap-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                    <input
+                      type="datetime-local"
+                      value={scheduleDateTime}
+                      min={toDatetimeLocalValue(Date.now() + 60_000)}
+                      onChange={(e) => setScheduleDateTime(e.target.value)}
+                      className="w-full bg-transparent text-xs font-mono tabular-nums text-stone-900 dark:text-stone-100 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCreateSchedule}
+                    disabled={
+                      isScheduling ||
+                      !limitCheck.titleOk ||
+                      !limitCheck.authorOk ||
+                      !limitCheck.digestOk ||
+                      !coverItem?.generatedImageUrl ||
+                      !currentProject.storyDraft.content?.trim()
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-amber-600 text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/60 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                  >
+                    {isScheduling ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5" />
+                    )}
+                    加入定时队列
+                  </button>
+                </div>
+
+                {scheduleCreatedNotice && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200 dark:border-stone-800 text-xs text-emerald-700 dark:text-emerald-400">
+                    <span className="flex items-center gap-1.5 font-mono tabular-nums">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      已预约于 {formatDateTimeCn(scheduleCreatedNotice.scheduledAtMs)} 自动推送至微信草稿箱
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('schedules')}
+                      className="underline font-sans font-medium"
+                    >
+                      查看定时队列 →
+                    </button>
+                  </div>
+                )}
+
+                <p className="text-2xs text-stone-500 dark:text-stone-400 leading-relaxed">
+                  任务保存在本地后台队列，请保持本软件运行至预约时间；若到期时未开启，下次打开软件将自动补推（支持随时在「定时队列」改期或取消）。
+                </p>
+              </div>
             </>
+          ) : activeTab === 'schedules' ? (
+            /* Scheduled WeChat Push Queue Tab */
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-stone-600 dark:text-stone-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    待推送 <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">{pendingScheduleCount}</strong> 篇
+                  </span>
+                  <span className="text-stone-300 dark:text-stone-700">·</span>
+                  <span>
+                    历史与队列共 <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">{schedules.length}</strong> 条
+                  </span>
+                  <span className="text-stone-300 dark:text-stone-700">·</span>
+                  <span className="font-mono tabular-nums">本地服务时间 {formatDateTimeCn(serverNowMs)}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchSchedules(false)}
+                  disabled={loadingSchedules}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingSchedules ? 'animate-spin' : ''}`} />
+                  刷新队列
+                </button>
+              </div>
+
+              {scheduleError && (
+                <div className="rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-3 text-xs text-rose-800 dark:text-rose-300">
+                  {scheduleError}
+                </div>
+              )}
+
+              {loadingSchedules ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-sm text-stone-500">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在加载定时推送队列...
+                </div>
+              ) : schedules.length === 0 ? (
+                <div className="py-10 px-4 text-center space-y-3 border border-dashed border-stone-200 dark:border-stone-800 rounded-xl">
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    当前暂无预约定时推送任务。你可以先排版好文章，再预约任意未来时间自动写入微信草稿箱。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('push')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-amber-600 hover:bg-amber-500 text-white transition-colors"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    去预约第一篇定时推送
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-stone-200 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
+                  {schedules.map((task) => {
+                    const isPending = task.status === 'pending';
+                    const isRunning = task.status === 'running' || runningScheduleId === task.id;
+                    const isSucceeded = task.status === 'succeeded';
+                    const isFailed = task.status === 'failed';
+                    const isEditingTime = rescheduleId === task.id;
+
+                    const statusText = isRunning
+                      ? '正在推送'
+                      : isPending
+                      ? `待推送 · ${formatCountdown(task.scheduledAtMs, serverNowMs)}`
+                      : isSucceeded
+                      ? `已推送 · ${formatDateTimeCn(task.executedAtMs)}`
+                      : isFailed
+                      ? '推送失败'
+                      : '已取消';
+
+                    const statusColor = isRunning
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : isPending
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : isSucceeded
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-rose-700 dark:text-rose-400';
+
+                    return (
+                      <div
+                        key={task.id}
+                        className="p-3.5 bg-white dark:bg-stone-900 space-y-2 hover:bg-stone-50/70 dark:hover:bg-stone-800/30 transition-colors"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <span className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                {task.title}
+                              </span>
+                              <span className="text-stone-300 dark:text-stone-700">·</span>
+                              <span className={`text-xs font-medium font-mono tabular-nums ${statusColor}`}>
+                                {statusText}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-stone-500 dark:text-stone-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums">
+                              <span>预约：{formatDateTimeCn(task.scheduledAtMs)}</span>
+                              <span>·</span>
+                              <span className="font-sans">
+                                {task.mode === 'update' ? '覆盖更新原草稿' : '新增草稿'}
+                              </span>
+                              {task.mediaId && (
+                                <>
+                                  <span>·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(task.mediaId!, `sched-${task.id}`)}
+                                    className="underline text-emerald-700 dark:text-emerald-400"
+                                  >
+                                    {copiedKey === `sched-${task.id}` ? '已复制 media_id' : `media_id: ${task.mediaId.slice(0, 14)}…`}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(isPending || isFailed) && !isEditingTime && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isRunning}
+                                  onClick={() => void handleRunScheduleNow(task.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-40 whitespace-nowrap"
+                                >
+                                  {isRunning ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Play className="w-3 h-3" />
+                                  )}
+                                  立即执行
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRunning}
+                                  onClick={() => {
+                                    setRescheduleId(task.id);
+                                    setRescheduleValue(
+                                      toDatetimeLocalValue(
+                                        Math.max(task.scheduledAtMs, Date.now() + 15 * 60_000)
+                                      )
+                                    );
+                                  }}
+                                  className="px-2.5 py-1 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
+                                >
+                                  改期
+                                </button>
+                              </>
+                            )}
+
+                            {!isRunning && (
+                              confirmDeleteId === task.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteSchedule(task.id)}
+                                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white whitespace-nowrap"
+                                >
+                                  确认删除
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(task.id)}
+                                  className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                                  title={isPending ? '取消该定时任务' : '删除记录'}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditingTime && (
+                          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                            <input
+                              type="datetime-local"
+                              value={rescheduleValue}
+                              min={toDatetimeLocalValue(Date.now() + 60_000)}
+                              onChange={(e) => setRescheduleValue(e.target.value)}
+                              className="rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 px-2.5 py-1 text-xs font-mono tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveReschedule(task.id)}
+                              className="px-3 py-1 text-xs font-medium rounded-lg bg-amber-600 hover:bg-amber-500 text-white"
+                            >
+                              保存新时间
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRescheduleId(null)}
+                              className="px-2.5 py-1 text-xs text-stone-500 hover:text-stone-800 dark:hover:text-stone-200"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        )}
+
+                        {isFailed && task.errorMessage && (
+                          <div className="rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 px-3 py-2 text-xs text-rose-800 dark:text-rose-300 flex flex-wrap items-center justify-between gap-2">
+                            <span>{task.errorMessage}</span>
+                            {task.whitelistIp && (
+                              <button
+                                type="button"
+                                onClick={() => copyText(task.whitelistIp!, `ip-${task.id}`)}
+                                className="underline font-mono shrink-0"
+                              >
+                                {copiedKey === `ip-${task.id}` ? '已复制 IP' : `复制白名单 IP: ${task.whitelistIp}`}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             /* Remote WeChat Draft Box List Tab */
             <div className="space-y-3">

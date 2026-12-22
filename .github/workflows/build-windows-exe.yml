@@ -28,12 +28,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Install dependencies
         shell: pwsh
@@ -64,7 +64,7 @@ jobs:
 
       - name: Upload Portable Standalone-Window .exe Artifact
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-portable-exe
           path: |
@@ -75,7 +75,7 @@ jobs:
 
       - name: Upload Electron Desktop Installer .exe Artifact
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-electron-installer-exe
           path: |

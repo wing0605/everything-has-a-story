@@ -12,6 +12,7 @@ import { OnboardingModal } from './components/layout/OnboardingModal';
 import { PersonaModal } from './components/layout/PersonaModal';
 import { WeChatDraftPushModal } from './components/layout/WeChatDraftPushModal';
 import { UsageStatsModal } from './components/layout/UsageStatsModal';
+import { DocumentImportModal } from './components/layout/DocumentImportModal';
 import { Module1TrendHunter } from './components/modules/Module1TrendHunter';
 import { Module2StoryWriter } from './components/modules/Module2StoryWriter';
 import { Module3IllustrationStudio } from './components/modules/Module3IllustrationStudio';
@@ -25,6 +26,7 @@ const WorkbenchContent: React.FC = () => {
   const [isGitHubSyncOpen, setIsGitHubSyncOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isQuickDraftOpen, setIsQuickDraftOpen] = useState(false);
+  const [isImportDocOpen, setIsImportDocOpen] = useState(false);
   const [isPersonaOpen, setIsPersonaOpen] = useState(false);
   const [isWeChatPushOpen, setIsWeChatPushOpen] = useState(false);
   const [isUsageOpen, setIsUsageOpen] = useState(false);
@@ -67,6 +69,7 @@ const WorkbenchContent: React.FC = () => {
         onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
         onOpenAccount={() => setIsAccountOpen(true)}
         onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
+        onOpenImportDoc={() => setIsImportDocOpen(true)}
         onOpenOnboarding={() => setIsOnboardingOpen(true)}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
@@ -97,6 +100,7 @@ const WorkbenchContent: React.FC = () => {
             onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
             onOpenPersona={() => setIsPersonaOpen(true)}
             onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
+            onOpenImportDoc={() => setIsImportDocOpen(true)}
           />
         </div>
 
@@ -140,6 +144,11 @@ const WorkbenchContent: React.FC = () => {
         isOpen={isQuickDraftOpen}
         onClose={() => setIsQuickDraftOpen(false)}
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
+      />
+      <DocumentImportModal
+        isOpen={isImportDocOpen}
+        onClose={() => setIsImportDocOpen(false)}
+        onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
       />
       <PersonaModal isOpen={isPersonaOpen} onClose={() => setIsPersonaOpen(false)} />
       <WeChatDraftPushModal

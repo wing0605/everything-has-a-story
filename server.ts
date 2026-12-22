@@ -56,6 +56,7 @@ import {
 } from './server/services/localDb.js';
 import { registerGitSyncRoutes } from './server/services/gitSync.js';
 import { registerWeChatRoutes } from './server/services/wechatApi.js';
+import { registerWeChatScheduleRoutes, startWeChatScheduler } from './server/services/wechatScheduler.js';
 import {
   getDistDir,
   getEnvFilePath,
@@ -1365,9 +1366,10 @@ app.delete('/api/local/stories/:storyId', async (req: Request, res: Response) =>
   }
 });
 
-// Register Git CLI Sync & WeChat Official Account Draft Box routes
+// Register Git CLI Sync & WeChat Official Account Draft Box (+ Scheduler) routes
 registerGitSyncRoutes(app);
 registerWeChatRoutes(app);
+registerWeChatScheduleRoutes(app);
 
 // -------------------------------------------------------------
 // Dev, Production, Portable .exe & Electron Server Startup
@@ -1488,6 +1490,8 @@ export async function startServer(options: StartServerOptions = {}) {
   } else {
     console.log(`Server listening on ${url}`);
   }
+
+  startWeChatScheduler();
 
   if (shouldOpenBrowser) {
     setTimeout(() => openUrlInSystemBrowser(url), 450);
