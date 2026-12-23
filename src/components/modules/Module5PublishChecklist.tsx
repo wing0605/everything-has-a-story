@@ -325,9 +325,9 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
   };
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+    <div className="flex flex-col gap-3 desk:h-full min-h-0">
       {/* Compact Top Bar */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3 sm:px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
             发布体检、搜一搜 SEO、合规扫描与草稿箱直推
@@ -386,7 +386,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
       )}
 
       {/* Scrollable Inner Workspace */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+      <div className="desk:flex-1 min-h-0 desk:overflow-y-auto space-y-3 pr-0.5">
         {/* Primary Action Hero: One-Click WeChat Draft Box Sync */}
         <div className="bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/60 rounded-xl p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
@@ -764,8 +764,8 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
         )}
 
         {/* Compliance + Quick Local Exports */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-          <div className="lg:col-span-7 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
+          <div className="xl:col-span-7 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
             <div className="flex items-center justify-between pb-1.5 border-b border-stone-100 dark:border-stone-800">
               <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
@@ -791,7 +791,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
+          <div className="xl:col-span-5 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-2.5">
             <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5 pb-1.5 border-b border-stone-100 dark:border-stone-800">
               <Archive className="w-3.5 h-3.5 text-amber-600" />
               <span>单项本地归档导出</span>
@@ -867,9 +867,9 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             {/* Golden Window + Cold Start Checklist */}
-            <div className="lg:col-span-6 space-y-3">
+            <div className="xl:col-span-6 min-w-0 space-y-3">
               <div className="space-y-1.5">
                 <div className="text-2xs font-semibold text-stone-600 dark:text-stone-400 flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-amber-600" />
@@ -928,7 +928,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             </div>
 
             {/* 48h Metrics Review */}
-            <div className="lg:col-span-6 space-y-2.5">
+            <div className="xl:col-span-6 min-w-0 space-y-2.5">
               <div className="text-2xs font-semibold text-stone-600 dark:text-stone-400">
                 48 小时核心数据复盘（用于反哺下一篇选题）
               </div>

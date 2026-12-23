@@ -262,10 +262,10 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
   const currentAngle = angles[activeAngleIdx] || angles[0];
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+    <div className="flex flex-col gap-3 desk:h-full min-h-0">
       {/* Compact Top Control Bar: Style Mode Strip + Mode Toggle + Generate CTA */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3 sm:px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0 max-w-full pb-0.5">
           {styleModeList.map((item) => {
             const isActive = currentMode === item.id;
             return (
@@ -285,7 +285,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="flex items-center p-0.5 bg-stone-100 dark:bg-stone-800 rounded-lg">
             <button
               onClick={() => setMode('search')}
@@ -323,9 +323,9 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
       </div>
 
       {/* Main Split-Pane Workspace */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="desk:flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Left Pane: Trend Source / Material Input (6 cols) */}
-        <div className="lg:col-span-6 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col min-h-0 overflow-hidden">
+        <div className="xl:col-span-6 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col desk:min-h-0 desk:overflow-hidden">
           {mode === 'search' ? (
             <>
               {/* Compact Search Bar */}
@@ -463,7 +463,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
               )}
 
               {/* Scrollable Trend List */}
-              <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pt-3 pr-1">
+              <div className="max-h-[420px] desk:max-h-none desk:flex-1 min-h-0 overflow-y-auto space-y-2.5 pt-3 pr-1">
                 {trends.map((trend) => {
                   const isSelected = selectedTrend?.id === trend.id;
                   return (
@@ -529,14 +529,14 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
                 }
                 value={manualText}
                 onChange={(e) => setManualText(e.target.value)}
-                className="flex-1 w-full p-4 text-sm bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500 leading-relaxed font-editorial-sans resize-none"
+                className="flex-1 min-h-[240px] desk:min-h-0 w-full p-4 text-sm bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:ring-1 focus:ring-amber-500 leading-relaxed font-editorial-sans resize-none"
               />
             </div>
           )}
         </div>
 
         {/* Right Pane: Tabbed 3 Adaptation Angles (6 cols) */}
-        <div className="lg:col-span-6 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col min-h-0 overflow-hidden">
+        <div className="xl:col-span-6 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs flex flex-col desk:min-h-0 desk:overflow-hidden">
           {adaptError && (
             <div className="mb-3 p-3 bg-rose-50 dark:bg-rose-950/20 text-rose-800 dark:text-rose-300 text-xs rounded-lg border border-rose-200 dark:border-rose-900 flex items-center justify-between gap-2 shrink-0">
               <span className="flex items-center gap-1.5">
@@ -583,7 +583,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
               </div>
 
               {/* Scrollable Angle Details */}
-              <div className="flex-1 min-h-0 overflow-y-auto py-3 pr-1 space-y-3">
+              <div className="max-h-[460px] desk:max-h-none desk:flex-1 min-h-0 overflow-y-auto py-3 pr-1 space-y-3">
                 <div className="text-2xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
                   {currentAngle.angleType}
                 </div>

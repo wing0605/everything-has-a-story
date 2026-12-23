@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, screen } = require('electron');
 
 const APP_TITLE = '万物皆可故事 · 公众号全流程创作工作台';
 let mainWindow = null;
@@ -261,12 +261,15 @@ function setupAppMenu(dataRoot) {
 function createMainWindow(url) {
   const localOrigin = new URL(url).origin;
   const windowIconPath = path.join(__dirname, 'icons', 'icon.png');
+  const workArea = screen.getPrimaryDisplay()?.workAreaSize || { width: 1380, height: 880 };
+  const initialWidth = Math.min(1380, Math.max(480, workArea.width - 40));
+  const initialHeight = Math.min(880, Math.max(460, workArea.height - 40));
 
   mainWindow = new BrowserWindow({
-    width: 1380,
-    height: 880,
-    minWidth: 1024,
-    minHeight: 680,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth: 480,
+    minHeight: 460,
     title: APP_TITLE,
     icon: fs.existsSync(windowIconPath) ? windowIconPath : undefined,
     backgroundColor: '#fafaf9',
@@ -311,7 +314,15 @@ function createMainWindow(url) {
     mainWindow = null;
   });
 
-  mainWindow.loadURL(url);
+  // Clear HTTP disk cache only (preserves localStorage, cookies & .local-data) so upgrades/hot-updates never show stale UI
+  mainWindow.webContents.session
+    .clearCache()
+    .catch(() => {})
+    .finally(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.loadURL(url);
+      }
+    });
 }
 
 const gotSingleLock = app.requestSingleInstanceLock();

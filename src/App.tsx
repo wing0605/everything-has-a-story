@@ -31,6 +31,8 @@ const WorkbenchContent: React.FC = () => {
   const [isUsageOpen, setIsUsageOpen] = useState(false);
   const [isUpdateOpen, setIsUpdateOpen] = useState(false);
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
+  const [isSidebarDrawerOpen, setIsSidebarDrawerOpen] = useState(false);
+  const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
     try {
       const dismissed = localStorage.getItem('onboarding_dismissed_v1') === 'true';
@@ -84,17 +86,27 @@ const WorkbenchContent: React.FC = () => {
     };
   }, []);
 
+  const handleToggleSidebar = () => {
+    if (window.innerWidth >= 1280) {
+      setIsDesktopSidebarCollapsed((prev) => !prev);
+    } else {
+      setIsSidebarDrawerOpen((prev) => !prev);
+    }
+  };
+
   const mobileSteps = [
     { step: 1, label: '01 选题' },
-    { step: 2, label: '02 写作' },
-    { step: 3, label: '03 封面' },
+    { step: 2, label: '02 成稿' },
+    { step: 3, label: '03 配图' },
     { step: 4, label: '04 排版' },
-    { step: 5, label: '05 推草稿' },
+    { step: 5, label: '05 发布' },
   ];
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-stone-50 dark:bg-stone-950 text-stone-900 dark:text-stone-100 flex flex-col font-sans transition-colors">
+    <div className="min-h-screen desk:h-screen desk:overflow-hidden bg-stone-50 dark:bg-stone-950 text-stone-900 dark:text-stone-100 flex flex-col font-sans transition-colors overflow-x-clip">
       <Header
+        onToggleSidebar={handleToggleSidebar}
+        isSidebarCollapsed={isDesktopSidebarCollapsed}
         onToggleDrafts={() => setIsDraftsOpen(true)}
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
         onOpenUsage={() => setIsUsageOpen(true)}
@@ -108,16 +120,16 @@ const WorkbenchContent: React.FC = () => {
         onToggleTheme={() => setIsDark((prev) => !prev)}
       />
 
-      {/* Mobile step bar */}
-      <div className="lg:hidden flex items-center gap-1 px-3 py-2 border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-x-auto shrink-0">
+      {/* Compact step bar shown whenever window width < 1280px (including split-screen / tiled windows) */}
+      <div className="xl:hidden flex items-center gap-1 px-3 py-2 border-b border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 overflow-x-auto shrink-0">
         {mobileSteps.map((s) => (
           <button
             key={s.step}
             onClick={() => setActiveStep(s.step)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               activeStep === s.step
                 ? 'bg-amber-600 text-white font-semibold'
-                : 'text-stone-600 dark:text-stone-400 bg-stone-100 dark:bg-stone-800'
+                : 'text-stone-600 dark:text-stone-400 bg-stone-100 dark:bg-stone-800 hover:text-stone-900 dark:hover:text-stone-100'
             }`}
           >
             {s.label}
@@ -125,21 +137,68 @@ const WorkbenchContent: React.FC = () => {
         ))}
       </div>
 
-      <main className="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-3 sm:px-5 py-3 lg:py-4 flex flex-col lg:flex-row gap-4 lg:overflow-hidden">
-        <div className="hidden lg:block lg:h-full shrink-0">
-          <Sidebar
-            onOpenApiConfig={() => setIsApiConfigOpen(true)}
-            onOpenUsage={() => setIsUsageOpen(true)}
-            onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
-            onOpenPersona={() => setIsPersonaOpen(true)}
-            onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
-            onOpenImportDoc={() => setIsImportDocOpen(true)}
-            onOpenUpdate={() => setIsUpdateOpen(true)}
-            availableUpdateVersion={availableUpdateVersion}
-          />
+      {/* Slide-over Sidebar Drawer for narrower / split-screen windows (< 1280px) */}
+      {isSidebarDrawerOpen && (
+        <div
+          className="xl:hidden fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-[2px] flex"
+          onClick={() => setIsSidebarDrawerOpen(false)}
+        >
+          <div
+            className="w-[280px] max-w-[85vw] h-full bg-stone-50 dark:bg-stone-950 border-r border-stone-200 dark:border-stone-800 p-3 overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Sidebar
+              onOpenApiConfig={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsApiConfigOpen(true);
+              }}
+              onOpenUsage={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsUsageOpen(true);
+              }}
+              onOpenGitHubSync={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsGitHubSyncOpen(true);
+              }}
+              onOpenPersona={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsPersonaOpen(true);
+              }}
+              onOpenWeChatPush={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsWeChatPushOpen(true);
+              }}
+              onOpenImportDoc={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsImportDocOpen(true);
+              }}
+              onOpenUpdate={() => {
+                setIsSidebarDrawerOpen(false);
+                setIsUpdateOpen(true);
+              }}
+              availableUpdateVersion={availableUpdateVersion}
+            />
+          </div>
         </div>
+      )}
 
-        <div className="flex-1 w-full min-w-0 min-h-0 lg:h-full lg:overflow-hidden flex flex-col">
+      <main className="flex-1 min-h-0 max-w-[1440px] w-full mx-auto px-3 sm:px-5 py-3 desk:py-4 flex flex-col xl:flex-row gap-4 desk:overflow-hidden">
+        {!isDesktopSidebarCollapsed && (
+          <div className="hidden xl:block desk:h-full shrink-0">
+            <Sidebar
+              onOpenApiConfig={() => setIsApiConfigOpen(true)}
+              onOpenUsage={() => setIsUsageOpen(true)}
+              onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
+              onOpenPersona={() => setIsPersonaOpen(true)}
+              onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
+              onOpenImportDoc={() => setIsImportDocOpen(true)}
+              onOpenUpdate={() => setIsUpdateOpen(true)}
+              availableUpdateVersion={availableUpdateVersion}
+            />
+          </div>
+        )}
+
+        <div className="flex-1 w-full min-w-0 min-h-0 desk:h-full desk:overflow-hidden flex flex-col">
           {activeStep === 1 && (
             <Module1TrendHunter
               key={`m1-${currentProject.id}`}

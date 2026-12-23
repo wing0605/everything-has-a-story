@@ -44,7 +44,7 @@ export const PersonaModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
         <div className="flex items-start justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
           <div>
             <h3 className="text-base font-bold text-stone-900 dark:text-stone-100 font-editorial-serif flex items-center gap-2">

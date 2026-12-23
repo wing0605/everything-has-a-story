@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant desk (@media (min-width: 1280px) and (min-height: 740px));
 
 @theme {
   --text-2xs: 0.6875rem;

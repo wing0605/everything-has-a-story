@@ -12,9 +12,12 @@ import {
   BarChart3,
   FileUp,
   Download,
+  PanelLeft,
 } from 'lucide-react';
 
 export const Header: React.FC<{
+  onToggleSidebar: () => void;
+  isSidebarCollapsed?: boolean;
   onToggleDrafts: () => void;
   onOpenApiConfig: () => void;
   onOpenUsage: () => void;
@@ -27,6 +30,8 @@ export const Header: React.FC<{
   isDark: boolean;
   onToggleTheme: () => void;
 }> = ({
+  onToggleSidebar,
+  isSidebarCollapsed,
   onToggleDrafts,
   onOpenApiConfig,
   onOpenUsage,
@@ -50,39 +55,51 @@ export const Header: React.FC<{
   } = useStory();
 
   const navSteps = [
-    { step: 1, label: '01 选题定调' },
-    { step: 2, label: '02 标题成稿' },
-    { step: 3, label: '03 封面配图' },
-    { step: 4, label: '04 排版预览' },
-    { step: 5, label: '05 推草稿发布' },
+    { step: 1, label: '01 选题' },
+    { step: 2, label: '02 成稿' },
+    { step: 3, label: '03 配图' },
+    { step: 4, label: '04 排版' },
+    { step: 5, label: '05 发布' },
   ];
 
   return (
-    <header className="sticky top-0 z-40 bg-stone-50/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200/80 dark:border-stone-800/80 px-4 lg:px-6 py-2.5 transition-colors shrink-0">
-      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
-        {/* Zone 1: Brand icon + wordmark */}
-        <button
-          onClick={() => setActiveStep(1)}
-          className="flex items-center gap-2 text-base lg:text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100 font-editorial-serif whitespace-nowrap shrink-0 hover:text-amber-700 transition-colors"
-        >
-          <img
-            src="/app-icon.png"
-            alt="万物皆可故事图标"
-            className="w-7 h-7 rounded-lg shadow-2xs shrink-0"
-            referrerPolicy="no-referrer"
-          />
-          <span>万物皆可故事</span>
-        </button>
+    <header className="sticky top-0 z-40 bg-stone-50/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-stone-200/80 dark:border-stone-800/80 px-3 sm:px-4 lg:px-5 py-2 transition-colors shrink-0">
+      <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+        {/* Zone 1: Sidebar toggle + Brand icon + wordmark */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            className="p-1.5 text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 rounded-lg border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 transition-colors shrink-0"
+            title={isSidebarCollapsed ? '展开左侧工具栏' : '收起/展开左侧工具栏'}
+            aria-label="切换左侧工具栏"
+          >
+            <PanelLeft className="w-4 h-4" />
+          </button>
 
-        {/* Zone 2: 5 concise single-line pipeline links */}
-        <nav className="hidden lg:flex items-center gap-1 text-xs font-medium text-stone-600 dark:text-stone-400 shrink-0">
+          <button
+            onClick={() => setActiveStep(1)}
+            className="flex items-center gap-2 text-sm sm:text-base lg:text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100 font-editorial-serif whitespace-nowrap shrink-0 hover:text-amber-700 transition-colors"
+          >
+            <img
+              src="/app-icon.png"
+              alt="万物皆可故事图标"
+              className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg shadow-2xs shrink-0"
+              referrerPolicy="no-referrer"
+            />
+            <span>万物皆可故事</span>
+          </button>
+        </div>
+
+        {/* Zone 2: 5 concise single-line pipeline links (only on wide >= 1280px; narrower windows use the dedicated step strip below) */}
+        <nav className="hidden xl:flex items-center gap-0.5 text-xs font-medium text-stone-600 dark:text-stone-400 shrink-0">
           {navSteps.map((item) => {
             const isActive = activeStep === item.step;
             return (
               <button
                 key={item.step}
                 onClick={() => setActiveStep(item.step)}
-                className={`px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-all ${
+                className={`px-2 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-all ${
                   isActive
                     ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 font-semibold shadow-xs'
                     : 'hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-900'
@@ -94,9 +111,9 @@ export const Header: React.FC<{
           })}
         </nav>
 
-        {/* Zone 3: Compact utility triggers + 1 primary action */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Beginner / Pro Mode Pill */}
+        {/* Zone 3: Responsive utility triggers + primary CTA (never clips horizontally) */}
+        <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+          {/* Beginner / Pro Mode Toggle */}
           <button
             type="button"
             onClick={() => setIsProMode(!isProMode)}
@@ -112,11 +129,11 @@ export const Header: React.FC<{
 
           <button
             onClick={onOpenApiConfig}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            className="px-2 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             title="填写或切换 AI 接口密钥"
           >
             <KeyRound className={`w-3.5 h-3.5 ${apiConfig.apiKey ? 'text-emerald-600' : 'text-amber-600'}`} />
-            <span className="hidden md:inline">{apiConfig.apiKey ? 'AI 已就绪' : '填 AI 密钥'}</span>
+            <span className="hidden md:inline">{apiConfig.apiKey ? 'AI 已就绪' : 'AI 密钥'}</span>
           </button>
 
           <button
@@ -129,36 +146,36 @@ export const Header: React.FC<{
 
           <button
             onClick={onOpenImportDoc}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            className="px-2 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             title="导入已写好的 Word / Markdown / TXT / HTML 文档或粘贴文章"
           >
             <FileUp className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden sm:inline">导入文档</span>
+            <span className="hidden lg:inline">导入文档</span>
           </button>
 
           <button
             onClick={onToggleDrafts}
-            className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-stone-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            className="px-2 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-stone-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
             title="查看所有历史草稿"
           >
             <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
-            <span className="hidden sm:inline">草稿箱</span>
+            <span className="hidden md:inline">草稿箱</span>
           </button>
 
           {isProMode && (
             <button
               onClick={onOpenGitHubSync}
-              className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="px-2 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
               title="本地 Git 仓库命令同步"
             >
               <GitBranch className={`w-3.5 h-3.5 ${gitStatus?.remoteUrl ? 'text-emerald-600' : 'text-amber-600'}`} />
-              <span className="hidden xl:inline">Git 同步</span>
+              <span className="hidden 2xl:inline">Git 同步</span>
             </button>
           )}
 
           <button
             onClick={onOpenUpdate}
-            className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+            className={`px-2 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               availableUpdateVersion
                 ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold'
                 : 'text-stone-700 dark:text-stone-300 hover:text-amber-700 dark:hover:text-amber-400 border-stone-200 dark:border-stone-800 hover:border-amber-500/60'
@@ -189,7 +206,7 @@ export const Header: React.FC<{
 
           <button
             onClick={onOpenQuickDraft}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded-lg shadow-xs transition-all whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded-lg shadow-xs transition-all whitespace-nowrap shrink-0"
           >
             <Zap className="w-3.5 h-3.5" />
             <span>一句话出稿</span>
@@ -197,11 +214,11 @@ export const Header: React.FC<{
 
           <button
             onClick={() => createNewProject()}
-            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 rounded-lg transition-all whitespace-nowrap shrink-0"
+            className="hidden sm:flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 rounded-lg transition-all whitespace-nowrap shrink-0"
             title="新建空白文章草稿"
           >
             <PlusCircle className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">新建</span>
+            <span className="hidden 2xl:inline">新建</span>
           </button>
         </div>
       </div>

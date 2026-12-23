@@ -289,9 +289,9 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
   };
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+    <div className="flex flex-col gap-3 desk:h-full min-h-0">
       {/* Compact Top Bar */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3 sm:px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100 font-editorial-serif truncate">
             微信公众号所见即所得排版与拟真手机预览
@@ -345,9 +345,9 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
       </div>
 
       {/* Main Split-Pane */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="desk:flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Left Controls (5 cols, tabbed) */}
-        <div className="lg:col-span-5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col min-h-0 overflow-hidden">
+        <div className="xl:col-span-5 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col desk:min-h-0 desk:overflow-hidden">
           <div className="flex items-center border-b border-stone-100 dark:border-stone-800 px-2 pt-2 gap-0.5 shrink-0 overflow-x-auto">
             <button
               onClick={() => setLeftTab('format')}
@@ -398,7 +398,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+          <div className="max-h-[480px] desk:max-h-none desk:flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {leftTab === 'format' && (
               <>
                 {/* 1. One-Click Master Presets */}
@@ -832,9 +832,9 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
         </div>
 
         {/* Right Preview (7 cols): Multi-Scene Real WeChat Preview */}
-        <div className="lg:col-span-7 flex flex-col items-center justify-start gap-2.5 min-h-[540px] lg:min-h-0 lg:h-full overflow-hidden">
+        <div className="xl:col-span-7 min-w-0 flex flex-col items-center justify-start gap-2.5 desk:min-h-0 desk:h-full desk:overflow-hidden">
           {/* 3-Scene Switcher */}
-          <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs shrink-0">
+          <div className="flex flex-wrap items-center justify-center gap-1 p-1 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs shrink-0 max-w-full">
             <button
               type="button"
               onClick={() => setPreviewScene('article')}
@@ -873,7 +873,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
             </button>
           </div>
 
-          <div className="w-full max-w-[388px] flex-1 min-h-0 max-h-[640px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
+          <div className="w-full max-w-[388px] h-[600px] desk:h-auto desk:flex-1 desk:min-h-0 desk:max-h-[640px] bg-stone-900 p-2.5 rounded-[40px] shadow-xl border-4 border-stone-800 flex flex-col">
             <div className="w-full flex-1 min-h-0 rounded-[32px] overflow-hidden bg-white text-stone-900 border border-stone-200 flex flex-col">
               <div className="bg-white/95 px-5 pt-2.5 pb-1 flex items-center justify-between text-2xs font-semibold text-stone-800 shrink-0">
                 <span>09:41</span>

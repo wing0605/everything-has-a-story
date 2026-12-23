@@ -1244,9 +1244,29 @@ export async function startServer(options: StartServerOptions = {}) {
       if (!fs.existsSync(indexHtmlPath)) {
         console.warn(`[Warning] Built frontend not found at ${indexHtmlPath}. Run "npm run build" first.`);
       }
-      app.use(express.static(distDir, { maxAge: '1d' }));
+      // Never cache index.html (otherwise Electron's persistent Chromium cache serves the old UI for 24h after upgrades/hot-updates)
+      app.use(
+        express.static(distDir, {
+          index: false,
+          maxAge: '1d',
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+              res.setHeader('Pragma', 'no-cache');
+              res.setHeader('Expires', '0');
+            }
+          },
+        })
+      );
       app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(indexHtmlPath);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.sendFile(indexHtmlPath, {
+          cacheControl: false,
+          etag: false,
+          lastModified: false,
+        });
       });
     }
   }

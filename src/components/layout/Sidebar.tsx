@@ -134,7 +134,7 @@ export const Sidebar: React.FC<{
   ];
 
   return (
-    <aside className="w-full lg:w-64 shrink-0 flex flex-col gap-3 lg:h-full lg:overflow-y-auto pr-0.5">
+    <aside className="w-full xl:w-60 shrink-0 flex flex-col gap-3 desk:h-full desk:overflow-y-auto pr-0.5">
       {/* Current Story Compact Summary */}
       <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-3.5 shadow-2xs space-y-2">
         <div className="flex items-center justify-between text-2xs text-stone-400 font-mono">

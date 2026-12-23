@@ -387,9 +387,9 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
   };
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+    <div className="flex flex-col gap-3 desk:h-full min-h-0">
       {/* Compact Top Bar */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3 sm:px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="flex items-center gap-2.5 flex-wrap">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-800 dark:text-stone-200">
             <Palette className="w-4 h-4 text-amber-600" />
@@ -411,7 +411,7 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={handlePlanIllustrations}
             disabled={isPlanning}
@@ -450,9 +450,9 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
 
       {/* Main Split-Pane Illustration Studio */}
       {illustrations.length > 0 && activeItem ? (
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="desk:flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4">
           {/* Left Pane (4 cols): Slot List */}
-          <div className="lg:col-span-4 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-3 shadow-2xs flex flex-col min-h-0 overflow-y-auto space-y-2.5">
+          <div className="xl:col-span-4 min-w-0 max-h-[340px] desk:max-h-none bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-3 shadow-2xs flex flex-col desk:min-h-0 overflow-y-auto space-y-2.5">
             <div className="px-1 flex items-center justify-between">
               <span className="text-2xs font-semibold text-stone-400 uppercase tracking-wider">
                 画幅列表（共 {illustrations.length} 张）
@@ -523,7 +523,7 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
           </div>
 
           {/* Right Pane (8 cols): Active Slot Preview & Bilingual Prompt Editor */}
-          <div className="lg:col-span-8 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-5 shadow-2xs flex flex-col min-h-0 overflow-y-auto space-y-4">
+          <div className="xl:col-span-8 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 sm:p-5 shadow-2xs flex flex-col desk:min-h-0 desk:overflow-y-auto space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800 shrink-0">
               <div>
                 <div className="text-2xs font-semibold text-amber-700 dark:text-amber-400">

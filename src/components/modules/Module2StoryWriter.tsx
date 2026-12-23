@@ -516,11 +516,11 @@ export const Module2StoryWriter: React.FC = () => {
   const actionIcons = [Coffee, Flame, Scissors, Feather];
 
   return (
-    <div className="flex flex-col gap-3 lg:h-full min-h-0">
+    <div className="flex flex-col gap-3 desk:h-full min-h-0">
       {/* Compact Top Editing Header */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 min-w-[180px]">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 px-3 sm:px-4 py-2.5 rounded-xl shadow-2xs flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 flex-1 min-w-0 w-full sm:w-auto">
+          <div className="relative flex-1 min-w-0">
             <input
               type="text"
               value={title}
@@ -577,11 +577,11 @@ export const Module2StoryWriter: React.FC = () => {
       </div>
 
       {/* Main Split-Pane Workspace */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="desk:flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Left Pane (5 cols): Tabbed Outline / WeChat Craft Coach / Selection Polisher */}
-        <div className="lg:col-span-5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col min-h-0 overflow-hidden">
+        <div className="xl:col-span-5 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col desk:min-h-0 desk:overflow-hidden">
           {/* Sub-tabs */}
-          <div className="flex items-center border-b border-stone-100 dark:border-stone-800 px-3 pt-2.5 gap-1 shrink-0">
+          <div className="flex items-center border-b border-stone-100 dark:border-stone-800 px-3 pt-2.5 gap-1 shrink-0 overflow-x-auto">
             <button
               onClick={() => setLeftTab('outline')}
               className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
@@ -621,7 +621,7 @@ export const Module2StoryWriter: React.FC = () => {
           </div>
 
           {/* Tab Content */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+          <div className="max-h-[460px] desk:max-h-none desk:flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
             {leftTab === 'outline' && (
               <>
                 <div className="flex items-center justify-between">
@@ -981,7 +981,7 @@ export const Module2StoryWriter: React.FC = () => {
         </div>
 
         {/* Right Pane (7 cols): Full-Height Distraction-Free Editor */}
-        <div className="lg:col-span-7 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col min-h-0 overflow-hidden">
+        <div className="xl:col-span-7 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl shadow-2xs flex flex-col desk:min-h-0 desk:overflow-hidden">
           <div className="px-4 py-2.5 border-b border-stone-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <div className="flex items-center gap-2.5 text-stone-600 dark:text-stone-400 flex-wrap">
               <span className="flex items-center gap-1 font-medium">
@@ -1118,7 +1118,7 @@ export const Module2StoryWriter: React.FC = () => {
             onSelect={handleSelectText}
             onMouseUp={handleSelectText}
             placeholder="正文内容将在此显示... 可直接编辑修改，或点击左侧「生成完整正文初稿」。支持划词精修。"
-            className="flex-1 w-full p-5 text-base font-editorial-serif text-stone-900 dark:text-stone-100 bg-transparent border-none focus:outline-none leading-loose resize-none tracking-wide selection:bg-amber-200 dark:selection:bg-amber-900 min-h-[380px] lg:min-h-0"
+            className="flex-1 w-full p-4 sm:p-5 text-base font-editorial-serif text-stone-900 dark:text-stone-100 bg-transparent border-none focus:outline-none leading-loose resize-none tracking-wide selection:bg-amber-200 dark:selection:bg-amber-900 min-h-[400px] desk:min-h-0"
           />
         </div>
       </div>
