@@ -9,6 +9,8 @@ import dotenv from 'dotenv';
 import {
   getModeGuidelines,
   formatPersonaPrompt,
+  UNIVERSAL_ANTI_AI_RULES,
+  buildUserVoiceAnchoringPrompt,
   type StyleMode,
   type WritingPersona,
 } from './server/prompts/styleModes.js';
@@ -303,19 +305,22 @@ app.post('/api/quick-draft', async (req: Request, res: Response) => {
   const modeInfo = getModeGuidelines(styleMode);
   const personaText = formatPersonaPrompt(persona);
 
-  const systemInstruction = `你是一位擅长帮零基础新手一键写出高质量微信公众号文章的资深主编。当前体裁：【${modeInfo.label}】。
-${modeInfo.writeRules}${personaText}`;
+  const systemInstruction = `你是一位擅长帮作者写出自然耐读微信公众号文章的资深主编。当前体裁：【${modeInfo.label}】。
+${modeInfo.writeRules}
 
-  const prompt = `用户只给你一句话想法，请直接一次性产出完整的公众号成品物料（标题、正文、摘要、互动提问、话题标签与封面副标题）：
-【用户的想法】：${cleanIdea}
+${UNIVERSAL_ANTI_AI_RULES}${personaText}`;
+
+  const voiceAnchor = buildUserVoiceAnchoringPrompt(cleanIdea);
+  const prompt = `请根据作者给出的内容，直接产出完整的公众号成品物料（标题、正文、摘要、互动提问、话题标签与封面副标题）：
+${voiceAnchor || `【作者的想法】：${cleanIdea}`}
 
 要求：
-1. 标题（title）：克制吸睛，严格不超过 28 字。
-2. 正文（content）：1200-1800 字，手机端短段落（每段 2-3 句），合理包含 2-3 个 \`### 小标题\` 和 3-4 处 \`**加粗金句**\`，绝不说教、无 AI 八股味。
-3. 摘要（digest）：80-115 字，适合微信转发卡片展示。
-4. 互动提问（interactiveQuestion）：文末自然聊天式留言提问。
+1. 标题（title）：直白有信息量、像真人起的标题，严格不超过 32 字（严禁出现“褶皱/微光/治愈/破防/深思”等AI文艺词）。
+2. 正文（content）：1200-1800 字，手机端短段落，合理包含 2-3 个朴实的 \`### 小标题\` 和不超过 3 处 \`**加粗**\`；句子长短错落，绝不说教、绝不堆砌 AI 套话。
+3. 摘要（digest）：60-110 字，平实勾起阅读兴趣，适合微信转发卡片展示。
+4. 互动提问（interactiveQuestion）：文末像朋友聊天一样的自然提问。
 5. 话题标签（topicTags）：3-4 个不带 # 的简短标签。
-6. 封面副标题（coverSubtitle）：10-18 字的简短金句，用于制作文字封面。
+6. 封面副标题（coverSubtitle）：10-18 字的简短副标题，用于制作文字封面。
 
 请严格按以下 JSON 格式直接返回（不要附加额外解释）：
 {
@@ -533,40 +538,59 @@ app.post('/api/adapt-story', async (req: Request, res: Response) => {
   };
 
   const modeInfo = getModeGuidelines(styleMode);
-  const eventContent = userMaterial
-    ? `【用户投喂的真实素材】：\n${userMaterial}`
+  const cleanUserMaterial = (userMaterial || '').trim();
+  const hasRichUserDraft = cleanUserMaterial.length >= 80;
+  const eventContent = cleanUserMaterial
+    ? buildUserVoiceAnchoringPrompt(cleanUserMaterial)
     : `【真实原型素材】：\n标题：${trendTitle}\n概述：${trendSummary}`;
 
   const isTutorial = styleMode === 'ai_tutorial';
 
+  const anglesDirective = hasRichUserDraft
+    ? `【特别注意：用户已经自己写了 ${cleanUserMaterial.length} 字的亲笔底稿！严禁把用户原稿洗成千篇一律的 AI 鸡汤或虚构保安/外卖员/大厂小李的套路故事！】
+请基于用户的亲笔底稿，给出 3 种真正接地气、无 AI 味的延展方向：
+角度1：【原声顺写（推荐）】：严格保留用户原文的人称、真实经历、核心原句和说话口吻，只顺着用户的思路把后续展开讲透，绝不改头换面另编主角。
+角度2：【深挖具体切面】：抓住用户原稿里最有意思或最扎心的一个具体细节/观点，围绕这个点往下深挖，语言同样贴合用户原本的风格。
+角度3：【换个现实对照切口】：在不背离用户真实经历的前提下，换一个更直白或反常识的切入角度展开，绝不强行煽情或拔高说教。`
+    : `请基于上述真实素材，设计 3 种完全不同、接地气且无 AI 味的公众号成稿方案（适合 1500-2200 字阅读）：
+${modeInfo.anglesHint}`;
+
   const prompt = `${eventContent}
 
 当前创作模式：【${modeInfo.label}】
-请基于上述真实素材，设计 3 种完全不同切入角度的公众号成稿方案（适合 1600-2400 字深度阅读）：
-${modeInfo.anglesHint}
+${anglesDirective}
+
+写作方案要求：
+- 标题必须像真人起的，直白有信息量（不超过 32 字），严禁出现“褶皱、微光、治愈、破防、命运的齿轮、深思、那些被忽略的……”等 AI 味标题词！
+- 节拍大纲直接写“具体要写哪件事/哪句实在话/哪个真实细节”，禁止空洞文艺腔（如“泛黄灯光、空气中弥漫着、心中泛起涟漪”）。
 
 请务必按以下 JSON 数组格式直接输出（严格保持纯 JSON）：
 [
   {
     "angleId": "angle-1",
-    "angleType": "切入角度类型",
-    "title": "克制高级且吸睛的公众号标题（控制在28字以内）",
-    "protagonist": "${isTutorial ? '适用读者画像与实测目标（如：每天需要处理大量周报的普通运营）' : '主角人设及处境'}",
-    "prototypeConnection": "与真实素材的关联及转化逻辑",
+    "angleType": "切入角度类型（简洁直白，如：原声顺写 / 细节深挖）",
+    "title": "直白耐读的真人口吻标题（控制在32字以内，无AI文艺词）",
+    "protagonist": "${
+      isTutorial
+        ? '适用读者与具体要解决的问题'
+        : hasRichUserDraft
+        ? '沿用原文真实叙述视角（如：作者本人“我”，严禁另编无关人设）'
+        : '具体人物与真实处境（不套用刻板工具人）'
+    }",
+    "prototypeConnection": "如何承接并保留素材里的真实细节与核心想法",
     "threeActBeats": {
-      "setup": "${isTutorial ? '【起·真实痛点与Bad Case】读者日常为什么直接问AI会翻车' : '【起·生活/场景切入】平凡日常与具体环境细节铺垫'}",
-      "confrontation": "${isTutorial ? '【承·完整可复现SOP】具体工具链、核心Prompt逻辑与参数拆解' : '【承·冲突介入】事件撞进主角世界，引发选择或心理波澜'}",
-      "resolution": "${isTutorial ? '【转合·实测边界与成本避坑】真实输出效果、成本与不适用范围提醒' : '【转合·留白余韵】落在一个微小动作、具体账目或耐人寻味的留白处'}"
+      "setup": "${isTutorial ? '【起·真实痛点与翻车样例】具体什么场景下直接问AI不好用' : '【起·自然切入】直接从具体事件或作者原文切入，不兜圈子不铺陈虚景'}",
+      "confrontation": "${isTutorial ? '【承·可复现做法】具体步骤、工具与核心 Prompt 思路' : '【承·具体展开】沿着真实事件、对话或想法转折往下推进，讲具体事实'}",
+      "resolution": "${isTutorial ? '【转合·实测边界与踩坑】真实效果、耗时与不适用情况' : '【转合·干净收尾】落在一个具体细节、动作或实在想法上，绝不强行升华说教'}"
     },
-    "coreAtmosphere": "${isTutorial ? '核心工具栈与输出示例关键词' : '核心意象与感官细节'}"
+    "coreAtmosphere": "${isTutorial ? '核心工具与可复制示例关键词' : '文章中要保留或补充的具体真实细节与口吻特征（绝不写伪文艺意象）'}"
   }
 ]`;
 
   try {
     const { text } = await callUnifiedLLM({
       prompt,
-      systemInstruction: modeInfo.adaptSystem + formatPersonaPrompt(persona),
-      seed: 42,
+      systemInstruction: `${modeInfo.adaptSystem}\n\n${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`,
       apiConfig,
       usageAction: 'adapt-story',
       usageActionLabel: '三视角改编',
@@ -595,26 +619,42 @@ ${modeInfo.anglesHint}
 // Endpoint 3: Outline & Beat Breakdown
 // -------------------------------------------------------------
 app.post('/api/generate-outline', async (req: Request, res: Response) => {
-  const { selectedAngle, styleMode = 'urban_realism', apiConfig } = req.body as {
+  const {
+    selectedAngle,
+    userMaterial,
+    trendSummary,
+    styleMode = 'urban_realism',
+    persona,
+    apiConfig,
+  } = req.body as {
     selectedAngle: any;
+    userMaterial?: string;
+    trendSummary?: string;
     styleMode?: StyleMode;
+    persona?: WritingPersona;
     apiConfig?: UniversalApiConfig;
   };
 
   const isTutorial = styleMode === 'ai_tutorial';
   const modeInfo = getModeGuidelines(styleMode);
+  const voiceAnchor = buildUserVoiceAnchoringPrompt(userMaterial || trendSummary);
 
-  const prompt = `基于以下选定的【${modeInfo.label}】方案，生成一份结构扎实的“四部分写作细纲”（总字数 1800-2200 字）：
+  const prompt = `基于以下选定的【${modeInfo.label}】方案，生成一份扎实、像真人写作提纲一样的“四部分写作细纲”（总字数 1600-2100 字）：
 标题：${selectedAngle.title}
-${isTutorial ? '目标人群与痛点' : '主角及设定'}：${selectedAngle.protagonist}
+${isTutorial ? '目标人群与痛点' : '叙述视角与人物'}：${selectedAngle.protagonist}
 切入角度：${selectedAngle.angleType}
 节拍大纲：${JSON.stringify(selectedAngle.threeActBeats)}
+${voiceAnchor}
+
+细纲要求：
+- 如果上面有【作者原始亲笔素材】，必须明确标注把作者原稿的内容、原话和细节安排在哪些章节里，顺着作者的口吻往下写，严禁把作者原文抛开重编！
+- 章节名朴实自然，绝不要做成四字/八字工整对仗，也不要用“写在最后”这种八股标题。
 
 请输出包含 4 个章节的 JSON 数组，每个章节包括：
 1. act: 1-4
-2. title: 章节名称
-3. action: ${isTutorial ? '该部分要讲清的操作步骤/Bad Case对比/实测验证' : '核心戏剧行动或账目推进'}
-4. sensoryDetails: ${isTutorial ? '需要附带的代码块/Prompt模板/参数清单或避坑要点' : '关键场景道具、数字账目或感官细节'}
+2. title: 朴实自然的章节名称
+3. action: ${isTutorial ? '该部分要讲清的操作步骤/Bad Case对比/实测验证' : '这一段具体要写哪件事、哪段原稿内容或推进什么真实细节'}
+4. sensoryDetails: ${isTutorial ? '需要附带的代码块/Prompt模板/参数清单或避坑要点' : '要保留的原文细节、具体动作、对话或数字（不要堆砌空洞形容词）'}
 5. targetWordCount: 预期字数分配
 
 直接返回 JSON 数组：
@@ -623,7 +663,7 @@ ${isTutorial ? '目标人群与痛点' : '主角及设定'}：${selectedAngle.pr
     "act": 1,
     "title": "章节名称",
     "action": "推进内容",
-    "sensoryDetails": "关键细节或Prompt要素",
+    "sensoryDetails": "关键真实细节或原文保留点",
     "targetWordCount": "450字"
   }
 ]`;
@@ -631,6 +671,7 @@ ${isTutorial ? '目标人群与痛点' : '主角及设定'}：${selectedAngle.pr
   try {
     const { text } = await callUnifiedLLM({
       prompt,
+      systemInstruction: `${modeInfo.adaptSystem}\n\n${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`,
       apiConfig,
       usageAction: 'generate-outline',
       usageActionLabel: '四幕细纲',
@@ -651,26 +692,42 @@ function buildWriteStoryPayload(body: any) {
   const {
     title,
     protagonist,
+    angleType,
+    prototypeConnection,
+    coreAtmosphere,
     beats,
     outline,
+    userMaterial,
+    trendSummary,
     customNotes,
     styleMode = 'urban_realism',
     persona,
   } = body;
   const modeInfo = getModeGuidelines(styleMode);
   const isTutorial = styleMode === 'ai_tutorial';
+  const voiceAnchor = buildUserVoiceAnchoringPrompt(userMaterial || trendSummary);
 
-  const systemInstruction = `你是一位经验丰富的微信公众号深度专栏作者。当前创作模式：【${modeInfo.label}】。
-${modeInfo.writeRules}${formatPersonaPrompt(persona)}`;
+  const systemInstruction = `你是一位文字干净、接地气、像真人亲笔写字一样的微信公众号作者。当前创作模式：【${modeInfo.label}】。
+${modeInfo.writeRules}
+
+${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`;
 
   const prompt = `请创作完整的微信公众号成稿正文：
 【标题】：${title}
-【${isTutorial ? '适用对象与核心目标' : '主角人设'}】：${protagonist}
+${angleType ? `【选定角度】：${angleType}` : ''}
+【${isTutorial ? '适用对象与核心目标' : '叙述视角与人物'}】：${protagonist}
+${prototypeConnection ? `【素材承接逻辑】：${prototypeConnection}` : ''}
+${coreAtmosphere ? `【重点细节与口吻提示】：${coreAtmosphere}` : ''}
 【结构框架】：${JSON.stringify(beats)}
 ${outline && outline.length > 0 ? `【参考四幕细纲】：${JSON.stringify(outline)}` : ''}
+${voiceAnchor}
 ${customNotes ? `【作者特别要求】：${customNotes}` : ''}
 
-请直接输出完整正文，分段清晰适合手机端阅读，不要输出“好的，以下是正文”之类的开场白或结束语。`;
+最后检查一遍再落笔：
+1. 绝不用“不是……而是……”、“与其说……不如说……”、三段排比、AI文艺词（褶皱/微光/悄然/治愈/破防/嘴角微微上扬等）。
+2. 如果提供了【作者原始亲笔素材】，务必沿用作者的人称、用词习惯和句子长短，把作者写好的真实内容自然融进文章中并顺着往下写，绝不要洗成满嘴套话的 AI 散文。
+3. 写完具体的事就干脆收尾，严禁最后来一段“总而言之/愿我们都能……”式的作文升华。
+4. 直接输出完整正文，不要输出“好的，以下是正文”之类的开场白或结束语。`;
 
   return { systemInstruction, prompt };
 }
@@ -754,11 +811,73 @@ ${instruction}
   try {
     const { text } = await callUnifiedLLM({
       prompt,
+      systemInstruction: `你是擅长把生硬 AI 文字改写成自然真人口吻的资深文字编辑。\n\n${UNIVERSAL_ANTI_AI_RULES}`,
       apiConfig,
       usageAction: 'polish-paragraph',
       usageActionLabel: '段落润色',
     });
     return res.json({ success: true, polishedText: text.trim() });
+  } catch (error: any) {
+    const formatted = formatApiError(error);
+    return res.status(formatted.status).json({ success: false, error: formatted.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Endpoint 5.5: Full-Article Humanizer / De-AI Rewrite
+// -------------------------------------------------------------
+app.post('/api/deai-rewrite', async (req: Request, res: Response) => {
+  const {
+    title,
+    content,
+    userMaterial,
+    styleMode = 'urban_realism',
+    persona,
+    apiConfig,
+  } = req.body as {
+    title?: string;
+    content?: string;
+    userMaterial?: string;
+    styleMode?: StyleMode;
+    persona?: WritingPersona;
+    apiConfig?: UniversalApiConfig;
+  };
+
+  const cleanContent = (content || '').trim();
+  if (!cleanContent) {
+    return res.status(400).json({ success: false, error: '当前正文为空，请先输入或生成文章内容' });
+  }
+
+  const modeInfo = getModeGuidelines(styleMode);
+  const voiceAnchor = buildUserVoiceAnchoringPrompt(userMaterial);
+
+  const systemInstruction = `你是一位专治“AI腔、翻译腔、鸡汤腔”的资深中文杂志文字编辑。当前体裁：【${modeInfo.label}】。
+你的任务不是重写一个新故事，而是把下面这篇稿子里所有的 AI 痕迹彻底洗掉，改成自然、平实、有呼吸感的真人亲笔文字。
+
+${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`;
+
+  const prompt = `请对下面这篇公众号文章做一次彻底的「去 AI 味精修」：
+【文章标题】：${title || '未命名稿件'}
+${voiceAnchor}
+
+【待去 AI 味的当前全文】：
+${cleanContent}
+
+【改稿要求】：
+1. 逐段检查并清除所有 AI 套话、伪文艺词、高频“不是……而是……”/“与其说……不如说……”、三段排比、结尾说教升华、以及生硬的段尾总结句。
+2. 保留原有的核心事实、人物/逻辑顺序和大致篇幅；如果有【作者原始亲笔素材】，请把全文的口吻、用词习惯和句子节奏向作者原稿靠拢。
+3. **严格保留原文中已有的 Markdown 图片 \`![...](...)\`、\`[插图N]\` 占位符、表格和代码块内容不变**，不要删掉任何图片标记。
+4. 直接输出改好的完整正文，不要输出任何开场白、修改说明或结束语。`;
+
+  try {
+    const { text } = await callUnifiedLLM({
+      prompt,
+      systemInstruction,
+      apiConfig,
+      usageAction: 'deai-rewrite',
+      usageActionLabel: '全文去AI味',
+    });
+    return res.json({ success: true, content: text.trim() });
   } catch (error: any) {
     const formatted = formatApiError(error);
     return res.status(formatted.status).json({ success: false, error: formatted.message });

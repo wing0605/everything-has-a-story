@@ -31,7 +31,7 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
   isOpen,
   onClose,
 }) => {
-  const { createNewProject, apiConfig } = useStory();
+  const { createNewProject, apiConfig, persona } = useStory();
 
   const [topic, setTopic] = useState('35岁程序员转行在老小区旁开了间深夜洗车铺');
   const [styleMode, setStyleMode] = useState<StoryStyleMode>('urban_realism');
@@ -147,6 +147,7 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
           trendSummary: selectedTrend?.summary || topic.trim(),
           userMaterial: userMaterialText || undefined,
           styleMode,
+          persona,
           apiConfig,
         }),
       });
@@ -168,7 +169,10 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
         signal,
         body: JSON.stringify({
           selectedAngle,
+          userMaterial: userMaterialText || undefined,
+          trendSummary: selectedTrend?.summary || undefined,
           styleMode,
+          persona,
           apiConfig,
         }),
       });
@@ -190,10 +194,16 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
         body: JSON.stringify({
           title: selectedAngle.title,
           protagonist: selectedAngle.protagonist,
+          angleType: selectedAngle.angleType,
+          prototypeConnection: selectedAngle.prototypeConnection,
+          coreAtmosphere: selectedAngle.coreAtmosphere,
           beats: selectedAngle.threeActBeats,
           outline,
           customNotes: customNotes.trim(),
+          userMaterial: userMaterialText || undefined,
+          trendSummary: selectedTrend?.summary || undefined,
           styleMode,
+          persona,
           apiConfig,
         }),
       });
@@ -397,9 +407,9 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
                 disabled={running}
                 className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
               >
-                <option value={0}>方案 1（旁观/贴近生活第一视角）</option>
-                <option value={1}>方案 2（时空回望/重逢对照视角）</option>
-                <option value={2}>方案 3（黑色幽默/规则反差视角）</option>
+                <option value={0}>方案 1（原声顺写 / 贴近生活第一视角）</option>
+                <option value={1}>方案 2（事件切面 / 对照展开视角）</option>
+                <option value={2}>方案 3（直白观察 / 反差吐槽视角）</option>
               </select>
             </div>
           </div>

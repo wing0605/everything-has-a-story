@@ -76,7 +76,11 @@ export const Module2StoryWriter: React.FC = () => {
   const [isGeneratingOutline, setIsGeneratingOutline] = useState(false);
 
   const [isWritingStory, setIsWritingStory] = useState(false);
+  const [isDeAiRewriting, setIsDeAiRewriting] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
+
+  const originalUserMaterial = (currentProject.trendSource?.manualText || '').trim();
+  const originalTrendSummary = (currentProject.trendSource?.selectedTrend?.summary || '').trim();
 
   const [selectedText, setSelectedText] = useState('');
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
@@ -256,7 +260,10 @@ export const Module2StoryWriter: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           selectedAngle: anglePayload,
+          userMaterial: originalUserMaterial || undefined,
+          trendSummary: originalTrendSummary || undefined,
           styleMode: currentMode,
+          persona,
           apiConfig,
         }),
       });
@@ -281,8 +288,13 @@ export const Module2StoryWriter: React.FC = () => {
     const payload = {
       title,
       protagonist,
+      angleType: selectedAngle?.angleType,
+      prototypeConnection: selectedAngle?.prototypeConnection,
+      coreAtmosphere: selectedAngle?.coreAtmosphere,
       beats: selectedAngle?.threeActBeats,
       outline,
+      userMaterial: originalUserMaterial || undefined,
+      trendSummary: originalTrendSummary || undefined,
       customNotes,
       styleMode: currentMode,
       persona,
@@ -355,6 +367,41 @@ export const Module2StoryWriter: React.FC = () => {
       setWriteError(err?.message || '网络连接异常');
     } finally {
       setIsWritingStory(false);
+    }
+  };
+
+  const handleDeAiRewrite = async () => {
+    if (!content.trim()) {
+      setWriteError('当前正文为空，请先输入或生成文章内容');
+      return;
+    }
+    setIsDeAiRewriting(true);
+    setWriteError(null);
+    try {
+      const res = await fetch('/api/deai-rewrite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          content,
+          userMaterial: originalUserMaterial || undefined,
+          styleMode: currentMode,
+          persona,
+          apiConfig,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.content) {
+        applyContentWithHistory(data.content);
+        setPolishMessage('已完成全文去AI味精修，不满意可点击右上角「撤销」一键恢复原稿。');
+        setTimeout(() => setPolishMessage(null), 4000);
+      } else {
+        setWriteError(data.error || '全文去AI味失败，请稍后重试');
+      }
+    } catch (err: any) {
+      setWriteError(err?.message || '网络连接异常，请稍后重试');
+    } finally {
+      setIsDeAiRewriting(false);
     }
   };
 
@@ -690,23 +737,40 @@ export const Module2StoryWriter: React.FC = () => {
                       <Zap className="w-3.5 h-3.5" />
                       <span>【{modeMeta.shortLabel}】全篇起稿</span>
                     </span>
-                    <span className="text-2xs text-stone-400 font-normal">去AI味铁律</span>
+                    <span className="text-2xs text-stone-400 font-normal">原声保真 · 去AI味</span>
                   </div>
+                  {originalUserMaterial.length >= 20 && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/50 text-[11px] text-emerald-200 leading-snug">
+                      已锚定你的 {originalUserMaterial.length} 字原稿素材：将直接沿用你的人称、原句细节与口吻往下写，不再另起炉灶瞎编。
+                    </div>
+                  )}
                   <input
                     type="text"
-                    placeholder="特别要求（如：补充具体金额账目 / Prompt代码块）"
+                    placeholder="特别要求（如：保持第一人称大白话 / 保留我写的具体对话）"
                     value={customNotes}
                     onChange={(e) => setCustomNotes(e.target.value)}
                     className="w-full px-2.5 py-1.5 text-xs bg-stone-800 dark:bg-stone-900 border border-stone-700 rounded-lg text-white placeholder:text-stone-500 focus:outline-none"
                   />
-                  <button
-                    onClick={handleWriteStory}
-                    disabled={isWritingStory}
-                    className="w-full py-2 px-3 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-                  >
-                    <RotateCw className={`w-3.5 h-3.5 ${isWritingStory ? 'animate-spin' : ''}`} />
-                    <span>{isWritingStory ? '正在创作正文...' : '生成完整正文初稿'}</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      onClick={handleWriteStory}
+                      disabled={isWritingStory || isDeAiRewriting}
+                      className="w-full py-2 px-3 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <RotateCw className={`w-3.5 h-3.5 ${isWritingStory ? 'animate-spin' : ''}`} />
+                      <span>{isWritingStory ? '正在创作正文...' : '生成完整正文初稿'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeAiRewrite}
+                      disabled={isDeAiRewriting || isWritingStory || content.trim().length < 50}
+                      title="逐段洗掉AI腔、伪文艺词、不是…而是…句式与说教结尾（可随时撤销）"
+                      className="w-full py-2 px-3 bg-stone-700 hover:bg-stone-600 text-stone-100 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
+                    >
+                      <Wand2 className={`w-3.5 h-3.5 text-amber-300 ${isDeAiRewriting ? 'animate-spin' : ''}`} />
+                      <span>{isDeAiRewriting ? '正在洗去AI味...' : '一键全文去AI味'}</span>
+                    </button>
+                  </div>
                   {writeError && (
                     <p className="text-2xs text-rose-300 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />

@@ -58,7 +58,12 @@ import {
   sanitizeWritingPersona,
   normalizeLocalDbPayload,
 } from '../server/services/localDb.js';
-import { getModeGuidelines, formatPersonaPrompt } from '../server/prompts/styleModes.js';
+import {
+  getModeGuidelines,
+  formatPersonaPrompt,
+  UNIVERSAL_ANTI_AI_RULES,
+  buildUserVoiceAnchoringPrompt,
+} from '../server/prompts/styleModes.js';
 import {
   parseMarkdownBlocks,
   generateWeChatInlineHtml,
@@ -218,6 +223,21 @@ test('beginner style modes and persona prompt formatting work properly', () => {
   });
   assert.ok(personaStr.includes('普通上班族'));
   assert.equal(formatPersonaPrompt({ identity: '测试', enabled: false }), '');
+
+  // Anti-AI rules & user voice anchoring
+  assert.ok(UNIVERSAL_ANTI_AI_RULES.includes('不是……而是……'));
+  assert.ok(UNIVERSAL_ANTI_AI_RULES.includes('城市的褶皱'));
+  assert.equal(buildUserVoiceAnchoringPrompt('太短了'), '');
+
+  const shortHint = buildUserVoiceAnchoringPrompt('周末去老家菜市场买了两斤排骨，顺便和摊主聊了半小时行情。');
+  assert.ok(shortHint.includes('作者提供的原始主题素材'));
+  assert.ok(!shortHint.includes('原声保真锚点'));
+
+  const longDraft =
+    '前天晚上加班到十点半，路过楼下那家开了七年的炒饭摊，老板居然提前收摊了。我问他怎么今天这么早，他一边把煤气罐往三轮车上搬，一边说儿子明天高考模考，得回家给炖锅排骨汤。那一瞬间我突然想到自己包里还揣着没改完的周报，站在路灯底下吹了五分钟冷风，居然一点都不想回工位了。';
+  const anchored = buildUserVoiceAnchoringPrompt(longDraft);
+  assert.ok(anchored.includes('原声保真锚点'));
+  assert.ok(anchored.includes('开了七年的炒饭摊'));
 });
 
 test('WeChat Draft Box helpers compute valid crops, sanitize HTML, block private URLs, and parse 40164 IP', () => {
