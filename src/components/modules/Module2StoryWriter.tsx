@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { STYLE_MODES } from '../../data/defaultData';
 import { StoryOutlineBeat } from '../../types/story';
@@ -79,6 +79,18 @@ export const Module2StoryWriter: React.FC = () => {
   const [isDeAiRewriting, setIsDeAiRewriting] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
 
+  // Sync local editor buffers whenever draft is replaced externally (e.g. DocumentImportModal, Module 4, or disk hydration)
+  useEffect(() => {
+    const nextTitle = draft.title || selectedAngle?.title || '未命名稿件';
+    const nextProt = draft.protagonist || selectedAngle?.protagonist || '';
+    const nextContent = draft.content || '';
+    const nextOutline = draft.outline || [];
+    setTitle((prev) => (prev !== nextTitle ? nextTitle : prev));
+    setProtagonist((prev) => (prev !== nextProt ? nextProt : prev));
+    setContent((prev) => (prev !== nextContent ? nextContent : prev));
+    setOutline((prev) => (prev !== nextOutline ? nextOutline : prev));
+  }, [currentProject.id, draft.title, draft.protagonist, draft.content, draft.outline, selectedAngle?.title, selectedAngle?.protagonist]);
+
   const originalUserMaterial = (currentProject.trendSource?.manualText || '').trim();
   const originalTrendSummary = (currentProject.trendSource?.selectedTrend?.summary || '').trim();
 
@@ -141,25 +153,28 @@ export const Module2StoryWriter: React.FC = () => {
     outline?: StoryOutlineBeat[];
     content?: string;
   }) => {
-    const nextContent = next.content !== undefined ? next.content : content;
-    const nextTitle = next.title !== undefined ? next.title : title;
-    const nextProt = next.protagonist !== undefined ? next.protagonist : protagonist;
-    const nextOutline = next.outline !== undefined ? next.outline : outline;
-    const wordCount = nextContent.trim().length;
-    const readingTime = Math.max(1, Math.ceil(wordCount / 400));
+    updateProject((prev) => {
+      const nextContent = next.content !== undefined ? next.content : prev.storyDraft.content || '';
+      const nextTitle = next.title !== undefined ? next.title : prev.storyDraft.title || '';
+      const nextProt = next.protagonist !== undefined ? next.protagonist : prev.storyDraft.protagonist || '';
+      const nextOutline = next.outline !== undefined ? next.outline : prev.storyDraft.outline || [];
+      const wordCount = nextContent.replace(/\s+/g, '').length;
+      const readingTime = Math.max(1, Math.ceil(wordCount / 400));
 
-    updateProject((prev) => ({
-      ...prev,
-      storyDraft: {
-        ...prev.storyDraft,
-        title: nextTitle,
-        protagonist: nextProt,
-        outline: nextOutline,
-        content: nextContent,
-        wordCount,
-        readingTimeMinutes: readingTime,
-      },
-    }));
+      return {
+        ...prev,
+        title: next.title !== undefined && nextTitle.trim() ? nextTitle : prev.title,
+        storyDraft: {
+          ...prev.storyDraft,
+          title: nextTitle,
+          protagonist: nextProt,
+          outline: nextOutline,
+          content: nextContent,
+          wordCount,
+          readingTimeMinutes: readingTime,
+        },
+      };
+    });
   };
 
   // Real-time mobile breathability metrics (Researched WeChat writing method)

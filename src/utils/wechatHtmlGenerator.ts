@@ -583,6 +583,29 @@ export interface MarkdownBlock {
   calloutTitle?: string;
   rows?: string[][];
   slotIndex?: number;
+  leadingIndent?: string;
+}
+
+/**
+ * Convert user-typed leading whitespace on a paragraph line into explicit
+ * non-collapsing HTML spacing that survives both browser preview and WeChat Draft API.
+ * - Full-width Chinese space (\u3000) -> 1em (&#12288;)
+ * - Tab (\t) -> 2em (&#12288;&#12288;)
+ * - Regular / non-breaking space (' ' / \u00A0) -> 0.5em (&ensp;), so 2 spaces = 1 Chinese char, 4 spaces = 2 Chinese chars
+ */
+function renderLeadingIndentHtml(leadingIndent?: string): string {
+  if (!leadingIndent) return '';
+  let out = '';
+  for (const ch of leadingIndent) {
+    if (ch === '\t') {
+      out += '&#12288;&#12288;';
+    } else if (ch === '\u3000') {
+      out += '&#12288;';
+    } else if (ch === ' ' || ch === '\u00A0') {
+      out += '&ensp;';
+    }
+  }
+  return out;
 }
 
 function escapeHtml(str: string): string {
@@ -916,7 +939,12 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
       continue;
     }
 
-    blocks.push({ type: 'paragraph', text: trimmed });
+    const leadingMatch = /^([ \t\u3000\u00A0]+)/.exec(line);
+    blocks.push({
+      type: 'paragraph',
+      text: trimmed,
+      ...(leadingMatch ? { leadingIndent: leadingMatch[1] } : {}),
+    });
   }
 
   // Close unclosed code fence gracefully
@@ -1487,9 +1515,11 @@ export function generateWeChatInlineHtml(
           .join('');
         blockHtml = `<table style="width: 100%; border-collapse: collapse; margin: 18px 0; font-family: ${currentTheme.fontFamily};"><thead>${thead}</thead><tbody>${tbody}</tbody></table>`;
       } else {
-        const indentStyle = settings.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
+        const useAutoIndent = Boolean(settings.indent);
+        const indentStyle = useAutoIndent ? 'text-indent: 2em;' : 'text-indent: 0;';
+        const manualIndentHtml = renderLeadingIndentHtml(block.leadingIndent);
         const paraBottom = layoutFormat === 'minimal-journal' ? '20px' : '16px';
-        blockHtml = `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily}; text-align: ${textAlign}; letter-spacing: 0.5px; margin: 0 0 ${paraBottom} 0; ${indentStyle}">${renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)}</p>`;
+        blockHtml = `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily}; text-align: ${textAlign}; letter-spacing: 0.5px; margin: 0 0 ${paraBottom} 0; ${indentStyle}">${manualIndentHtml}${renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)}</p>`;
       }
 
       const autoIlls = insertionMap.get(bIdx);

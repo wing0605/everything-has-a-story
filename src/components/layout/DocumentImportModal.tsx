@@ -311,6 +311,7 @@ export const DocumentImportModal: React.FC<DocumentImportModalProps> = ({
                   interactiveQuestion: '',
                   complianceTips: [],
                 },
+            ...(importMode === 'replace_current' ? { wechatDraft: undefined } : {}),
           };
         });
         setActiveStep(targetStep);

@@ -1394,3 +1394,59 @@ test('httpFetch routes non-loopback requests via Electron net.fetch hook, bypass
   assert.ok(formatFetchErrorDetail(proxyErr).includes('ERR_PROXY_CONNECTION_FAILED'));
 });
 
+test('WeChat HTML generator honors global 2em paragraph indent and preserves user-typed leading spaces', () => {
+  const md = [
+    '  行首两个半角空格段落',
+    '　　行首两个全角空格段落',
+    '\t行首制表符段落',
+    '普通无空格段落',
+    '  ### 缩进后的小标题',
+    '  - 缩进后的列表项',
+    '  > 缩进后的引用块',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks[0].type, 'paragraph');
+  assert.equal(blocks[0].leadingIndent, '  ');
+  assert.equal(blocks[0].text, '行首两个半角空格段落');
+
+  assert.equal(blocks[1].type, 'paragraph');
+  assert.equal(blocks[1].leadingIndent, '\u3000\u3000');
+
+  assert.equal(blocks[2].type, 'paragraph');
+  assert.equal(blocks[2].leadingIndent, '\t');
+
+  assert.equal(blocks[3].type, 'paragraph');
+  assert.equal(blocks[3].leadingIndent, undefined);
+
+  assert.equal(blocks[4].type, 'heading');
+  assert.equal(blocks[5].type, 'list');
+  assert.equal(blocks[6].type, 'quote');
+
+  const htmlIndentOff = generateWeChatInlineHtml(
+    {
+      ...DEFAULT_PROJECT,
+      layoutSettings: { ...DEFAULT_PROJECT.layoutSettings, indent: false },
+      storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: md },
+    },
+    { forWeChatApi: true }
+  );
+  assert.ok(htmlIndentOff.includes('text-indent: 0;'), 'should disable auto text-indent when indent is false');
+  assert.ok(!htmlIndentOff.includes('text-indent: 2em;'), 'should not emit 2em when indent is false');
+  assert.ok(htmlIndentOff.includes('&ensp;&ensp;行首两个半角空格段落'), 'two ASCII spaces must render as visible non-collapsing &ensp;');
+  assert.ok(htmlIndentOff.includes('&#12288;&#12288;行首两个全角空格段落'), 'full-width spaces must render as &#12288;');
+  assert.ok(htmlIndentOff.includes('&#12288;&#12288;行首制表符段落'), 'tab must render as 2em &#12288;&#12288;');
+
+  const htmlIndentOn = generateWeChatInlineHtml(
+    {
+      ...DEFAULT_PROJECT,
+      layoutSettings: { ...DEFAULT_PROJECT.layoutSettings, indent: true },
+      storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: '普通段落测试\n\n第二段正文' },
+    },
+    { forWeChatApi: true }
+  );
+  assert.ok(htmlIndentOn.includes('text-indent: 2em;'), 'should apply text-indent: 2em when indent is true');
+  assert.ok(!htmlIndentOn.includes('text-indent: 0;'), 'paragraphs should all receive 2em when indent is true');
+});
+
+

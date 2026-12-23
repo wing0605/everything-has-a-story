@@ -26,7 +26,8 @@ import {
 } from 'lucide-react';
 import { useStory } from '../../context/StoryContext';
 import { CoverFocusY } from '../../types/story';
-import { generateWeChatInlineHtml } from '../../utils/wechatHtmlGenerator';
+import { generateWeChatInlineHtml, WECHAT_LAYOUT_FORMATS } from '../../utils/wechatHtmlGenerator';
+import { buildAutoDigest } from '../../utils/documentParser';
 import { checkWeChatHardLimits, scanWeChatSensitiveWords } from '../../utils/sensitiveWordScanner';
 import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
 import { withBasePath } from '../../utils/assetUrl';
@@ -142,7 +143,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   onClose,
   onSwitchToManualCopy,
 }) => {
-  const { currentProject, updateProject } = useStory();
+  const { currentProject, updateProject, flushPendingSave, getLatestCurrentProject } = useStory();
   const [activeTab, setActiveTab] = useState<'push' | 'schedules' | 'remote'>('push');
 
   // Server config & connectivity status
@@ -223,25 +224,26 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Sync local form fields when modal opens or project switches
+  // Sync local form fields when modal opens or project switches, reading the freshest project ref
   useEffect(() => {
     if (!isOpen) return;
-    const freshDigest =
-      currentProject.publishAudit?.digest ||
-      (currentProject.storyDraft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 110);
-    setDigestInput(freshDigest);
-    setSourceUrlInput(currentProject.wechatDraft?.contentSourceUrl || '');
-    setNeedOpenComment(currentProject.wechatDraft?.needOpenComment ?? true);
-    setOnlyFansCanComment(currentProject.wechatDraft?.onlyFansCanComment ?? false);
-    setCoverFocusY(currentProject.wechatDraft?.coverFocusY || 'center');
-    setPushMode(currentProject.wechatDraft?.mediaId ? 'update' : 'create');
+    void flushPendingSave();
+    const latest = getLatestCurrentProject();
+    const autoFromBody = buildAutoDigest(latest.storyDraft.content || '', 110);
+    const savedDigest = (latest.publishAudit?.digest || '').trim();
+    setDigestInput(savedDigest || autoFromBody);
+    setSourceUrlInput(latest.wechatDraft?.contentSourceUrl || '');
+    setNeedOpenComment(latest.wechatDraft?.needOpenComment ?? true);
+    setOnlyFansCanComment(latest.wechatDraft?.onlyFansCanComment ?? false);
+    setCoverFocusY(latest.wechatDraft?.coverFocusY || 'center');
+    setPushMode(latest.wechatDraft?.mediaId ? 'update' : 'create');
     setPushError(null);
     setPushResult(null);
     setScheduleCreatedNotice(null);
     setScheduleError('');
     setScheduleDateTime(toDatetimeLocalValue(Date.now() + 30 * 60_000));
     setConnFeedback(null);
-  }, [isOpen, currentProject.id]);
+  }, [isOpen, currentProject.id, flushPendingSave, getLatestCurrentProject]);
 
   const fetchServerStatus = useCallback(async () => {
     setLoadingStatus(true);
@@ -452,6 +454,14 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
 
   const title = (currentProject.storyDraft.title || currentProject.title || '').trim();
   const author = (currentProject.layoutSettings.authorName || '').trim();
+  const activeLayoutFormatName = useMemo(() => {
+    const fmtId = currentProject.layoutSettings.layoutFormat || 'classic-book';
+    return WECHAT_LAYOUT_FORMATS.find((f) => f.id === fmtId)?.name || '经典刊物';
+  }, [currentProject.layoutSettings.layoutFormat]);
+  const liveBodyPreview = useMemo(
+    () => buildAutoDigest(currentProject.storyDraft.content || '', 96),
+    [currentProject.storyDraft.content]
+  );
   const limitCheck = useMemo(
     () =>
       checkWeChatHardLimits({
@@ -564,8 +574,24 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
       return;
     }
 
-    // Save edited digest/options before pushing
+    // Always read the absolute latest project snapshot (prevents any stale closure after recent edits)
+    const latestProject = getLatestCurrentProject();
+    const latestTitle = (latestProject.storyDraft.title || latestProject.title || '').trim();
+    const latestAuthor = (latestProject.layoutSettings.authorName || '').trim();
+    const latestCover = latestProject.illustrations.find((ill) => ill.type === 'cover');
+
+    if (!latestTitle || latestTitle.length > 64) {
+      setPushError({ message: '文章标题不能为空且不能超过 64 字。' });
+      return;
+    }
+    if (!latestCover?.generatedImageUrl) {
+      setPushError({ message: '微信草稿箱强制要求封面图，请点击上方「一键生成 900×383 封面」或前往第 3 步配图。' });
+      return;
+    }
+
+    // Save edited digest/options and flush pending edits to local disk before pushing
     persistMetaToProject();
+    void flushPendingSave();
 
     setIsPushing(true);
     setPushStageIdx(0);
@@ -576,22 +602,22 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     }, 900);
 
     try {
-      const htmlContent = generateWeChatInlineHtml(currentProject, { forWeChatApi: true });
+      const htmlContent = generateWeChatInlineHtml(latestProject, { forWeChatApi: true });
       const targetUpdateMediaId =
-        pushMode === 'update' && currentProject.wechatDraft?.mediaId
-          ? currentProject.wechatDraft.mediaId
+        pushMode === 'update' && latestProject.wechatDraft?.mediaId
+          ? latestProject.wechatDraft.mediaId
           : undefined;
 
       const res = await fetch('/api/wechat/push-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title.slice(0, 64),
-          author: author.slice(0, 16),
+          title: latestTitle.slice(0, 64),
+          author: latestAuthor.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
-          coverImageUrl: coverItem.generatedImageUrl,
-          coverAspectRatio: coverItem.aspectRatio || '16:9',
+          coverImageUrl: latestCover.generatedImageUrl,
+          coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
@@ -689,28 +715,38 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
       return;
     }
 
+    const latestProject = getLatestCurrentProject();
+    const latestTitle = (latestProject.storyDraft.title || latestProject.title || '').trim();
+    const latestAuthor = (latestProject.layoutSettings.authorName || '').trim();
+    const latestCover = latestProject.illustrations.find((ill) => ill.type === 'cover');
+    if (!latestCover?.generatedImageUrl) {
+      setPushError({ message: '微信草稿箱强制要求封面图，请先点击「一键生成 900×383 封面」或前往第 3 步配图。' });
+      return;
+    }
+
     persistMetaToProject();
+    void flushPendingSave();
     setIsScheduling(true);
 
     try {
-      const htmlContent = generateWeChatInlineHtml(currentProject, { forWeChatApi: true });
+      const htmlContent = generateWeChatInlineHtml(latestProject, { forWeChatApi: true });
       const targetUpdateMediaId =
-        pushMode === 'update' && currentProject.wechatDraft?.mediaId
-          ? currentProject.wechatDraft.mediaId
+        pushMode === 'update' && latestProject.wechatDraft?.mediaId
+          ? latestProject.wechatDraft.mediaId
           : undefined;
 
       const res = await fetch('/api/wechat/schedules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          projectId: currentProject.id,
+          projectId: latestProject.id,
           scheduledAtMs: parsedMs,
-          title: title.slice(0, 64),
-          author: author.slice(0, 16),
+          title: latestTitle.slice(0, 64),
+          author: latestAuthor.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
-          coverImageUrl: coverItem.generatedImageUrl,
-          coverAspectRatio: coverItem.aspectRatio || '16:9',
+          coverImageUrl: latestCover.generatedImageUrl,
+          coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
@@ -1195,6 +1231,21 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Live Snapshot Confirmation of the Exact Content Being Pushed */}
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 px-3.5 py-2.5 space-y-1 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-stone-800 dark:text-stone-200 truncate">
+                      本次推送内容核对：{title || '未命名文章'}
+                    </span>
+                    <span className="text-[11px] text-stone-500 dark:text-stone-400 shrink-0">
+                      {activeLayoutFormatName} · 首行缩进 {currentProject.layoutSettings.indent ? '已开启' : '未开启'} · 更新于 {currentProject.updatedAt}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 line-clamp-2 leading-relaxed">
+                    最新正文开头：{liveBodyPreview || '（当前正文为空）'}
+                  </p>
+                </div>
               </div>
 
               {/* 3. Cover Dual-Ratio Cropper Preview */}
@@ -1279,17 +1330,29 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
               {/* 4. Draft Metadata & Sync Mode */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-medium text-stone-700 dark:text-stone-300">
                       文章摘要（转发卡片第二行展示，限 120 字）
                     </label>
-                    <span
-                      className={`text-xs font-mono tabular-nums ${
-                        digestInput.trim().length > 120 ? 'text-rose-600' : 'text-stone-400'
-                      }`}
-                    >
-                      {digestInput.trim().length}/120
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const latest = getLatestCurrentProject();
+                          setDigestInput(buildAutoDigest(latest.storyDraft.content || '', 110));
+                        }}
+                        className="text-[11px] text-amber-700 dark:text-amber-400 hover:underline font-medium"
+                      >
+                        按当前正文重新提取
+                      </button>
+                      <span
+                        className={`text-xs font-mono tabular-nums ${
+                          digestInput.trim().length > 120 ? 'text-rose-600' : 'text-stone-400'
+                        }`}
+                      >
+                        {digestInput.trim().length}/120
+                      </span>
+                    </div>
                   </div>
                   <textarea
                     value={digestInput}

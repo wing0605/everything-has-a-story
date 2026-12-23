@@ -36,6 +36,8 @@ interface StoryContextType {
   saveStatus: LocalSaveStatus;
   saveError: string;
   syncNowToLocalDisk: () => Promise<void>;
+  flushPendingSave: () => Promise<void>;
+  getLatestCurrentProject: () => StoryProject;
   // Beginner / Pro UX mode & Personal Writing Persona
   isProMode: boolean;
   setIsProMode: (val: boolean) => void;
@@ -211,6 +213,17 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const saveTimerRef = useRef<number | null>(null);
   const projectsRef = useRef<StoryProject[]>(projects);
   projectsRef.current = projects;
+  const currentIdRef = useRef<string>(currentId);
+  currentIdRef.current = currentId;
+
+  // Auto-heal stale currentId if it ever drifts out of projects
+  useEffect(() => {
+    if (projects.length > 0 && !projects.some((p) => p.id === currentId)) {
+      const healedId = projects[0].id;
+      currentIdRef.current = healedId;
+      setCurrentId(healedId);
+    }
+  }, [projects, currentId]);
 
   const setPersona = useCallback((next: WritingPersona) => {
     setPersonaState(next);
@@ -237,14 +250,26 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const diskStories: StoryProject[] = Array.isArray(data.stories)
           ? data.stories.map(normalizeProject)
           : [];
-        const browserStories = readProjectsFromLocalStorage(STORAGE_KEY_PROJECTS) || [];
 
-        let merged = mergeProjectLists(diskStories, browserStories);
+        const mergePreservingLiveDirty = (liveList: StoryProject[], incomingDisk: StoryProject[]): StoryProject[] => {
+          const baseMerged = mergeProjectLists(incomingDisk, liveList);
+          if (dirtyIdsRef.current.size === 0) return baseMerged;
+          const liveById = new Map(liveList.map((p) => [p.id, p]));
+          return baseMerged.map((proj) =>
+            dirtyIdsRef.current.has(proj.id) && liveById.has(proj.id) ? liveById.get(proj.id)! : proj
+          );
+        };
+
+        const snapshotLive = projectsRef.current.length > 0
+          ? projectsRef.current
+          : readProjectsFromLocalStorage(STORAGE_KEY_PROJECTS) || [];
+
+        let merged = mergePreservingLiveDirty(snapshotLive, diskStories);
         if (merged.length === 0) {
           merged = [normalizeProject(DEFAULT_PROJECT)];
         }
 
-        if (merged.length !== diskStories.length || (browserStories.length > 0 && diskStories.length === 0)) {
+        if (merged.length !== diskStories.length || (snapshotLive.length > 0 && diskStories.length === 0)) {
           const bulkRes = await fetch('/api/local/stories/bulk-sync', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -252,13 +277,23 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           });
           const bulkData = await bulkRes.json();
           if (!cancelled && bulkRes.ok && bulkData?.success && Array.isArray(bulkData.stories) && bulkData.stories.length > 0) {
-            merged = bulkData.stories.map(normalizeProject);
+            const syncedFromServer: StoryProject[] = bulkData.stories.map(normalizeProject);
+            merged = mergePreservingLiveDirty(projectsRef.current, syncedFromServer);
           }
         }
 
         if (cancelled) return;
-        setProjects(merged);
-        setCurrentId((prev) => (merged.some((p) => p.id === prev) ? prev : merged[0].id));
+        let finalResolvedList = merged;
+        setProjects((liveProjects) => {
+          finalResolvedList = mergePreservingLiveDirty(liveProjects, merged);
+          projectsRef.current = finalResolvedList;
+          return finalResolvedList;
+        });
+        setCurrentId((prev) => {
+          const nextId = finalResolvedList.some((p) => p.id === prev) ? prev : finalResolvedList[0].id;
+          currentIdRef.current = nextId;
+          return nextId;
+        });
 
         if (data.persona && typeof data.persona === 'object') {
           const nextPersona = { ...DEFAULT_PERSONA, ...data.persona };
@@ -331,11 +366,42 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         window.clearTimeout(saveTimerRef.current);
       }
       saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
         flushDirtyToLocalDisk();
       }, 800);
     },
     [flushDirtyToLocalDisk]
   );
+
+  // Flush any pending debounced edits if the window closes or reloads
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const ids = Array.from(dirtyIdsRef.current);
+      if (ids.length === 0) return;
+      for (const id of ids) {
+        const proj = projectsRef.current.find((p) => p.id === id);
+        if (!proj) continue;
+        try {
+          fetch(`/api/local/stories/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project: proj }),
+            keepalive: true,
+          }).catch(() => {});
+        } catch {}
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  const flushPendingSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    await flushDirtyToLocalDisk();
+  }, [flushDirtyToLocalDisk]);
 
   const syncNowToLocalDisk = async () => {
     setSaveStatus('saving');
@@ -396,6 +462,11 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const currentProject = projects.find((p) => p.id === currentId) || projects[0] || DEFAULT_PROJECT;
 
+  const getLatestCurrentProject = useCallback((): StoryProject => {
+    const list = projectsRef.current;
+    return list.find((p) => p.id === currentIdRef.current) || list[0] || DEFAULT_PROJECT;
+  }, []);
+
   const updateProject = (updater: (prev: StoryProject) => StoryProject) => {
     const nowMs = Date.now();
     const label = new Date(nowMs).toLocaleDateString('zh-CN', {
@@ -405,9 +476,23 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       minute: '2-digit',
     });
 
+    const liveList = projectsRef.current;
+    const resolvedTargetId = liveList.some((p) => p.id === currentIdRef.current)
+      ? currentIdRef.current
+      : liveList[0]?.id || currentIdRef.current;
+
+    if (resolvedTargetId && resolvedTargetId !== currentIdRef.current) {
+      currentIdRef.current = resolvedTargetId;
+      setCurrentId(resolvedTargetId);
+    }
+
     setProjects((prevProjects) => {
-      return prevProjects.map((proj) => {
-        if (proj.id === currentId) {
+      const targetId = prevProjects.some((p) => p.id === resolvedTargetId)
+        ? resolvedTargetId
+        : prevProjects[0]?.id;
+      if (!targetId) return prevProjects;
+      const nextProjects = prevProjects.map((proj) => {
+        if (proj.id === targetId) {
           const updated = updater(proj);
           return {
             ...updated,
@@ -417,8 +502,12 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         return proj;
       });
+      projectsRef.current = nextProjects;
+      return nextProjects;
     });
-    scheduleLocalDiskSave(currentId);
+    if (resolvedTargetId) {
+      scheduleLocalDiskSave(resolvedTargetId);
+    }
   };
 
   const setActiveStep = (step: number) => {
@@ -501,15 +590,21 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       postPublishReview: initialPatch?.postPublishReview,
     };
 
-    setProjects((prev) => [newProj, ...prev]);
+    currentIdRef.current = newProj.id;
+    setProjects((prev) => {
+      const next = [newProj, ...prev];
+      projectsRef.current = next;
+      return next;
+    });
     setCurrentId(newProj.id);
     setActiveStepState(targetStep);
     scheduleLocalDiskSave(newProj.id);
   };
 
   const switchProject = (projectId: string) => {
-    const target = projects.find((p) => p.id === projectId);
+    const target = projectsRef.current.find((p) => p.id === projectId) || projects.find((p) => p.id === projectId);
     if (target) {
+      currentIdRef.current = target.id;
       setCurrentId(target.id);
       setActiveStepState(target.currentStep || 1);
     }
@@ -658,6 +753,8 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveStatus,
         saveError,
         syncNowToLocalDisk,
+        flushPendingSave,
+        getLatestCurrentProject,
         isProMode,
         setIsProMode,
         persona,

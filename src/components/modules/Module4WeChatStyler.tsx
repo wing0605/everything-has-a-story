@@ -20,6 +20,7 @@ import {
   uploadImageFileToLocal,
   splitLongParagraphsText,
 } from '../../utils/localImageUpload';
+import { buildAutoDigest } from '../../utils/documentParser';
 import {
   RichMarkdownToolbar,
   handleEditorImageFiles,
@@ -304,7 +305,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
     illustrations.some((ill) => ill.generatedImageUrl?.startsWith('data:image/')) ||
     (draft.content || '').includes('data:image/');
 
-  const draftTitle = draft.title || currentProject.title || '';
+  const draftTitle = draft.title !== undefined ? draft.title : currentProject.title || '';
   const draftContent = draft.content || '';
   const titleLen = draftTitle.trim().length;
   const contentLen = draftContent.length;
@@ -312,7 +313,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
   const updateDraftTitle = (nextTitle: string) => {
     updateProject((prev) => ({
       ...prev,
-      title: nextTitle || prev.title,
+      title: nextTitle.trim() ? nextTitle : prev.title,
       storyDraft: {
         ...prev.storyDraft,
         title: nextTitle,
@@ -326,15 +327,32 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
       setRedoStack([]);
     }
     const wordCount = nextContent.replace(/\s+/g, '').length;
-    updateProject((prev) => ({
-      ...prev,
-      storyDraft: {
-        ...prev.storyDraft,
-        content: nextContent,
-        wordCount,
-        readingTimeMinutes: Math.max(1, Math.round(wordCount / 400)),
-      },
-    }));
+    updateProject((prev) => {
+      const prevDigest = (prev.publishAudit?.digest || '').trim();
+      const prevAuto112 = buildAutoDigest(prev.storyDraft.content || '', 112);
+      const prevAuto110 = buildAutoDigest(prev.storyDraft.content || '', 110);
+      const shouldRefreshAutoDigest =
+        Boolean(prev.publishAudit) &&
+        (!prevDigest || prevDigest === prevAuto112 || prevDigest === prevAuto110);
+
+      return {
+        ...prev,
+        storyDraft: {
+          ...prev.storyDraft,
+          content: nextContent,
+          wordCount,
+          readingTimeMinutes: Math.max(1, Math.round(wordCount / 400)),
+        },
+        ...(shouldRefreshAutoDigest && prev.publishAudit
+          ? {
+              publishAudit: {
+                ...prev.publishAudit,
+                digest: buildAutoDigest(nextContent, 112),
+              },
+            }
+          : {}),
+      };
+    });
   };
 
   const handleUndo = () => {
@@ -853,7 +871,6 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                                 imageFrame: fmt.recommendedFrame,
                                 autoNumberHeadings: fmt.defaultAutoNumber,
                                 showHeaderMeta: fmt.id !== 'classic-book' && fmt.id !== 'doocs-simple',
-                                indent: fmt.id === 'classic-book',
                                 macCodeBlock: Boolean(fmt.defaultMacCode || fmt.id === 'tech-doc'),
                               })
                             }
@@ -1223,13 +1240,27 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                   </div>
 
                   <div className="space-y-3 pt-2 border-t border-stone-100 dark:border-stone-800 text-xs">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span className="text-stone-700 dark:text-stone-300">段落首行缩进两字符 (2em)</span>
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="text-stone-700 dark:text-stone-300 flex items-center gap-1.5">
+                        <span>段落首行缩进两字符 (2em)</span>
+                        <span
+                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                            settings.indent
+                              ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                              : 'bg-stone-100 dark:bg-stone-800 text-stone-500'
+                          }`}
+                        >
+                          {settings.indent ? '已开启' : '未开启'}
+                        </span>
+                      </span>
                       <input
                         type="checkbox"
-                        checked={settings.indent}
-                        onChange={(e) => updateSetting('indent', e.target.checked)}
-                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
+                        checked={Boolean(settings.indent)}
+                        onChange={(e) => {
+                          updateSetting('indent', e.target.checked);
+                          if (previewScene !== 'article') setPreviewScene('article');
+                        }}
+                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 shrink-0"
                       />
                     </label>
 
@@ -1238,7 +1269,10 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                       <input
                         type="checkbox"
                         checked={settings.justify !== false}
-                        onChange={(e) => updateSetting('justify', e.target.checked)}
+                        onChange={(e) => {
+                          updateSetting('justify', e.target.checked);
+                          if (previewScene !== 'article') setPreviewScene('article');
+                        }}
                         className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4"
                       />
                     </label>
