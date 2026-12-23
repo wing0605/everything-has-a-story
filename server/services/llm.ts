@@ -671,16 +671,24 @@ export function formatApiError(error: any): { status: number; message: string } 
       message: raw.length > 260 ? raw.slice(0, 260) + '...' : raw,
     };
   }
+  if (error?.code === 'USER_ABORTED' || raw.includes('已手动停止')) {
+    return {
+      status: 499,
+      message: '已手动停止生图。',
+    };
+  }
   if (lower.includes('404') || lower.includes('not_found')) {
     return {
       status: 404,
       message: '请求的接口路径或模型 ID 不存在（404），请在右上角「接口」核对 Base URL 与模型名称。',
     };
   }
-  if (lower.includes('abort') || lower.includes('timeout')) {
+  if (lower.includes('abort') || lower.includes('timeout') || raw.includes('超时')) {
     return {
       status: 504,
-      message: '接口请求超时，请检查网络连接或在「接口」中调大超时时间。',
+      message: raw.includes('超时')
+        ? raw.slice(0, 260)
+        : '接口请求超时，请检查网络连接或在「接口」中调整超时时间。',
     };
   }
 
@@ -1438,6 +1446,68 @@ export function resolveImageGenerationPlan(
   return { mode: 'missing_config' };
 }
 
+export interface ImageGenerationProgressEvent {
+  stage: 'init' | 'request' | 'fallback' | 'saving' | 'done';
+  message: string;
+  endpoint?: string;
+  model?: string;
+  attempt?: number;
+  totalAttempts?: number;
+}
+
+function createUserAbortError(): Error & { code?: string } {
+  const err = new Error('生图已手动停止') as Error & { code?: string };
+  err.name = 'AbortError';
+  err.code = 'USER_ABORTED';
+  return err;
+}
+
+function formatEndpointForLog(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return rawUrl.slice(0, 80);
+  }
+}
+
+function createAttemptAbortScope(externalSignal: AbortSignal | undefined, timeoutMs: number) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let userAborted = false;
+
+  const onExternalAbort = () => {
+    userAborted = true;
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      userAborted = true;
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    isUserAborted: () => userAborted || Boolean(externalSignal?.aborted),
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
+
 export async function generateImageUnified(opts: {
   promptEn?: string;
   promptZh?: string;
@@ -1445,12 +1515,29 @@ export async function generateImageUnified(opts: {
   apiConfig?: UniversalApiConfig;
   usageAction?: string;
   usageActionLabel?: string;
+  signal?: AbortSignal;
+  onProgress?: (event: ImageGenerationProgressEvent) => void;
 }): Promise<string> {
   const cfg = opts.apiConfig || {};
+  const emitProgress = (event: ImageGenerationProgressEvent) => {
+    try {
+      opts.onProgress?.(event);
+    } catch {
+      // ignore progress callback errors
+    }
+  };
+
+  if (opts.signal?.aborted) {
+    throw createUserAbortError();
+  }
+
   const validRatio = ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(opts.aspectRatio || '')
     ? opts.aspectRatio!
     : '16:9';
   const finalPrompt = opts.promptEn || opts.promptZh || 'A peaceful cinematic documentary scene';
+  // Image generation models typically take 10–45s; enforce a sane per-attempt ceiling (default 75s) so hung relays never freeze forever
+  const perAttemptTimeoutMs = Math.min(Math.max(Number(cfg.timeoutMs) || 75_000, 15_000), 180_000);
+  const timeoutSec = Math.round(perAttemptTimeoutMs / 1000);
 
   const plan = resolveImageGenerationPlan(cfg);
 
@@ -1492,6 +1579,13 @@ export async function generateImageUnified(opts: {
     let lastStatus = 0;
     let lastErrDetail = '';
     let lastWasHtml = false;
+    let attemptCount = 0;
+
+    emitProgress({
+      stage: 'init',
+      model: imageModel,
+      message: `已连接开放生图引擎（模型：${imageModel}，单次超时上限 ${timeoutSec} 秒）`,
+    });
 
     const recordImageCall = (endpoint: string, usageObj?: any) => {
       const reportedCostUsd =
@@ -1517,9 +1611,20 @@ export async function generateImageUnified(opts: {
 
     const tryImagesGenerations = async (): Promise<string | null> => {
       for (const endpoint of plan.candidateEndpoints) {
+        if (opts.signal?.aborted) throw createUserAbortError();
         assertSafeApiEndpointUrl(endpoint);
         triedUrls.push(endpoint);
+        attemptCount += 1;
+        const shortEndpoint = formatEndpointForLog(endpoint);
         const isSiliconFlow = endpoint.toLowerCase().includes('siliconflow.');
+
+        emitProgress({
+          stage: 'request',
+          endpoint: shortEndpoint,
+          model: imageModel,
+          attempt: attemptCount,
+          message: `正在请求标准生图接口：${shortEndpoint}（等待模型绘制出图…）`,
+        });
 
         const buildPayload = (includeResponseFormat: boolean) => {
           if (isSiliconFlow) {
@@ -1539,57 +1644,89 @@ export async function generateImageUnified(opts: {
           };
         };
 
-        let imgRes = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(buildPayload(true)),
-        });
-        let imgParsed = await parseJsonBodySafe(imgRes);
-
-        if (
-          !isSiliconFlow &&
-          imgRes.status === 400 &&
-          /response_format|b64_json/i.test(imgParsed.ok ? JSON.stringify(imgParsed.data) : imgParsed.rawText)
-        ) {
-          imgRes = await fetch(endpoint, {
+        const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
+        try {
+          let imgRes = await fetch(endpoint, {
             method: 'POST',
             headers,
-            body: JSON.stringify(buildPayload(false)),
+            signal: scope.signal,
+            body: JSON.stringify(buildPayload(true)),
           });
-          imgParsed = await parseJsonBodySafe(imgRes);
-        }
+          let imgParsed = await parseJsonBodySafe(imgRes);
 
-        if (imgRes.status === 401 || imgRes.status === 403) {
-          throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
-        }
-
-        if (imgRes.ok && imgParsed.ok) {
-          const imgJson: any = imgParsed.data;
-          const b64 = imgJson?.data?.[0]?.b64_json || imgJson?.images?.[0]?.b64_json;
-          const url = imgJson?.data?.[0]?.url || imgJson?.images?.[0]?.url;
-          if (b64 || url) {
-            recordImageCall(endpoint, imgJson?.usage);
-            return b64 ? `data:image/png;base64,${b64}` : url;
+          if (
+            !isSiliconFlow &&
+            imgRes.status === 400 &&
+            /response_format|b64_json/i.test(imgParsed.ok ? JSON.stringify(imgParsed.data) : imgParsed.rawText)
+          ) {
+            emitProgress({
+              stage: 'request',
+              endpoint: shortEndpoint,
+              model: imageModel,
+              attempt: attemptCount,
+              message: `接口不支持 b64_json 参数，正在自动切换默认返回格式重试…`,
+            });
+            imgRes = await fetch(endpoint, {
+              method: 'POST',
+              headers,
+              signal: scope.signal,
+              body: JSON.stringify(buildPayload(false)),
+            });
+            imgParsed = await parseJsonBodySafe(imgRes);
           }
-          const chatExtracted = extractImageFromChatCompletion(imgJson);
-          if (chatExtracted) {
-            recordImageCall(endpoint, imgJson?.usage);
-            return chatExtracted;
+
+          if (imgRes.status === 401 || imgRes.status === 403) {
+            throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
           }
-          lastErrDetail = '接口返回成功但未包含图片数据字段（data/images）';
-          return null;
-        }
 
-        lastStatus = imgRes.status;
-        lastWasHtml = !imgParsed.ok && imgParsed.isHtml;
-        lastErrDetail = imgParsed.ok
-          ? String(imgParsed.data?.error?.message || imgParsed.data?.message || JSON.stringify(imgParsed.data)).slice(0, 180)
-          : imgParsed.isHtml
-          ? '返回了网页 HTML'
-          : imgParsed.rawText.slice(0, 180);
+          if (imgRes.ok && imgParsed.ok) {
+            const imgJson: any = imgParsed.data;
+            const b64 = imgJson?.data?.[0]?.b64_json || imgJson?.images?.[0]?.b64_json;
+            const url = imgJson?.data?.[0]?.url || imgJson?.images?.[0]?.url;
+            if (b64 || url) {
+              recordImageCall(endpoint, imgJson?.usage);
+              return b64 ? `data:image/png;base64,${b64}` : url;
+            }
+            const chatExtracted = extractImageFromChatCompletion(imgJson);
+            if (chatExtracted) {
+              recordImageCall(endpoint, imgJson?.usage);
+              return chatExtracted;
+            }
+            lastErrDetail = '接口返回成功但未包含图片数据字段（data/images）';
+            return null;
+          }
 
-        if (!lastWasHtml && imgRes.status !== 404 && imgRes.status !== 405 && imgRes.status !== 501) {
+          lastStatus = imgRes.status;
+          lastWasHtml = !imgParsed.ok && imgParsed.isHtml;
+          lastErrDetail = imgParsed.ok
+            ? String(imgParsed.data?.error?.message || imgParsed.data?.message || JSON.stringify(imgParsed.data)).slice(0, 180)
+            : imgParsed.isHtml
+            ? '返回了网页 HTML'
+            : imgParsed.rawText.slice(0, 180);
+
+          if (!lastWasHtml && imgRes.status !== 404 && imgRes.status !== 405 && imgRes.status !== 501) {
+            return null;
+          }
+        } catch (err: any) {
+          if (scope.isUserAborted()) {
+            throw createUserAbortError();
+          }
+          if (scope.isTimedOut()) {
+            lastStatus = 504;
+            lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
+            emitProgress({
+              stage: 'fallback',
+              endpoint: shortEndpoint,
+              model: imageModel,
+              message: `标准生图接口超时（${timeoutSec} 秒无响应），准备检查备用协议…`,
+            });
+            return null;
+          }
+          lastStatus = lastStatus || 502;
+          lastErrDetail = err?.message || '网络连接失败';
           return null;
+        } finally {
+          scope.cleanup();
         }
       }
       return null;
@@ -1597,8 +1734,19 @@ export async function generateImageUnified(opts: {
 
     const tryChatCompletionsImage = async (): Promise<string | null> => {
       for (const endpoint of plan.chatEndpoints) {
+        if (opts.signal?.aborted) throw createUserAbortError();
         assertSafeApiEndpointUrl(endpoint);
         triedUrls.push(endpoint);
+        attemptCount += 1;
+        const shortEndpoint = formatEndpointForLog(endpoint);
+
+        emitProgress({
+          stage: 'request',
+          endpoint: shortEndpoint,
+          model: imageModel,
+          attempt: attemptCount,
+          message: `正在请求对话生图接口：${shortEndpoint}（模型：${imageModel}）…`,
+        });
 
         const chatPrompt = `Please generate an image with aspect ratio ${validRatio} based on the following description:\n${finalPrompt}`;
         const baseBody: Record<string, any> = {
@@ -1608,58 +1756,90 @@ export async function generateImageUnified(opts: {
         };
         const shouldHintModalities = /(gemini|openrouter)/i.test(`${imageModel} ${endpoint}`);
 
-        let res = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(
-            shouldHintModalities ? { ...baseBody, modalities: ['image', 'text'] } : baseBody
-          ),
-        });
-        let parsed = await parseJsonBodySafe(res);
-
-        if (
-          shouldHintModalities &&
-          res.status === 400 &&
-          /modalities|unknown|unrecognized|invalid/i.test(parsed.ok ? JSON.stringify(parsed.data) : parsed.rawText)
-        ) {
-          res = await fetch(endpoint, {
+        const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
+        try {
+          let res = await fetch(endpoint, {
             method: 'POST',
             headers,
-            body: JSON.stringify(baseBody),
+            signal: scope.signal,
+            body: JSON.stringify(
+              shouldHintModalities ? { ...baseBody, modalities: ['image', 'text'] } : baseBody
+            ),
           });
-          parsed = await parseJsonBodySafe(res);
-        }
+          let parsed = await parseJsonBodySafe(res);
 
-        if (res.status === 401 || res.status === 403) {
-          throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
-        }
-
-        if (res.ok && parsed.ok) {
-          const extracted = extractImageFromChatCompletion(parsed.data);
-          if (extracted) {
-            recordImageCall(endpoint, parsed.data?.usage);
-            return extracted;
+          if (
+            shouldHintModalities &&
+            res.status === 400 &&
+            /modalities|unknown|unrecognized|invalid/i.test(parsed.ok ? JSON.stringify(parsed.data) : parsed.rawText)
+          ) {
+            emitProgress({
+              stage: 'request',
+              endpoint: shortEndpoint,
+              model: imageModel,
+              attempt: attemptCount,
+              message: `中转站不支持 modalities 字段，正在用标准对话格式重试…`,
+            });
+            res = await fetch(endpoint, {
+              method: 'POST',
+              headers,
+              signal: scope.signal,
+              body: JSON.stringify(baseBody),
+            });
+            parsed = await parseJsonBodySafe(res);
           }
-          const replyPreview =
-            typeof parsed.data?.choices?.[0]?.message?.content === 'string'
-              ? parsed.data.choices[0].message.content.slice(0, 100)
-              : '';
-          lastErrDetail = replyPreview
-            ? `模型仅返回了文本而未输出图片（${replyPreview}），请确认「生图模型 ID」填写的是支持出图的模型`
-            : '对话生图接口未返回可识别的图片链接或 Base64 数据';
-          return null;
-        }
 
-        lastStatus = res.status;
-        lastWasHtml = !parsed.ok && parsed.isHtml;
-        lastErrDetail = parsed.ok
-          ? String(parsed.data?.error?.message || parsed.data?.message || JSON.stringify(parsed.data)).slice(0, 180)
-          : parsed.isHtml
-          ? '返回了网页 HTML'
-          : parsed.rawText.slice(0, 180);
+          if (res.status === 401 || res.status === 403) {
+            throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
+          }
 
-        if (!lastWasHtml && res.status !== 404 && res.status !== 405 && res.status !== 501) {
+          if (res.ok && parsed.ok) {
+            const extracted = extractImageFromChatCompletion(parsed.data);
+            if (extracted) {
+              recordImageCall(endpoint, parsed.data?.usage);
+              return extracted;
+            }
+            const replyPreview =
+              typeof parsed.data?.choices?.[0]?.message?.content === 'string'
+                ? parsed.data.choices[0].message.content.slice(0, 100)
+                : '';
+            lastErrDetail = replyPreview
+              ? `模型仅返回了文本而未输出图片（${replyPreview}），请确认「生图模型 ID」填写的是支持出图的模型`
+              : '对话生图接口未返回可识别的图片链接或 Base64 数据';
+            return null;
+          }
+
+          lastStatus = res.status;
+          lastWasHtml = !parsed.ok && parsed.isHtml;
+          lastErrDetail = parsed.ok
+            ? String(parsed.data?.error?.message || parsed.data?.message || JSON.stringify(parsed.data)).slice(0, 180)
+            : parsed.isHtml
+            ? '返回了网页 HTML'
+            : parsed.rawText.slice(0, 180);
+
+          if (!lastWasHtml && res.status !== 404 && res.status !== 405 && res.status !== 501) {
+            return null;
+          }
+        } catch (err: any) {
+          if (scope.isUserAborted()) {
+            throw createUserAbortError();
+          }
+          if (scope.isTimedOut()) {
+            lastStatus = 504;
+            lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
+            emitProgress({
+              stage: 'fallback',
+              endpoint: shortEndpoint,
+              model: imageModel,
+              message: `对话生图接口超时（${timeoutSec} 秒无响应）…`,
+            });
+            return null;
+          }
+          lastStatus = lastStatus || 502;
+          lastErrDetail = err?.message || '网络连接失败';
           return null;
+        } finally {
+          scope.cleanup();
         }
       }
       return null;
@@ -1667,9 +1847,20 @@ export async function generateImageUnified(opts: {
 
     const tryGeminiHttpRelay = async (): Promise<string | null> => {
       if (!plan.geminiHttpEndpoint) return null;
+      if (opts.signal?.aborted) throw createUserAbortError();
       const endpoint = plan.geminiHttpEndpoint;
       assertSafeApiEndpointUrl(endpoint);
       triedUrls.push(endpoint);
+      attemptCount += 1;
+      const shortEndpoint = formatEndpointForLog(endpoint);
+
+      emitProgress({
+        stage: 'request',
+        endpoint: shortEndpoint,
+        model: imageModel,
+        attempt: attemptCount,
+        message: `正在尝试 Gemini 协议中转接口：${shortEndpoint}…`,
+      });
 
       const geminiHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -1679,38 +1870,75 @@ export async function generateImageUnified(opts: {
         geminiHeaders['x-goog-api-key'] = plan.apiKey;
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: geminiHeaders,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: finalPrompt }] }],
-          generationConfig: {
-            responseModalities: ['IMAGE', 'TEXT'],
-            imageConfig: { aspectRatio: validRatio },
-          },
-        }),
-      });
-      const parsed = await parseJsonBodySafe(res);
-      if (res.ok && parsed.ok) {
-        const extracted = extractImageFromGeminiResponse(parsed.data);
-        if (extracted) {
-          recordImageCall(endpoint, parsed.data?.usageMetadata);
-          return extracted;
+      const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: geminiHeaders,
+          signal: scope.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: finalPrompt }] }],
+            generationConfig: {
+              responseModalities: ['IMAGE', 'TEXT'],
+              imageConfig: { aspectRatio: validRatio },
+            },
+          }),
+        });
+        const parsed = await parseJsonBodySafe(res);
+        if (res.ok && parsed.ok) {
+          const extracted = extractImageFromGeminiResponse(parsed.data);
+          if (extracted) {
+            recordImageCall(endpoint, parsed.data?.usageMetadata);
+            return extracted;
+          }
         }
+        if (!res.ok) {
+          lastStatus = res.status;
+          lastErrDetail = parsed.ok
+            ? String(parsed.data?.error?.message || JSON.stringify(parsed.data)).slice(0, 180)
+            : parsed.rawText.slice(0, 180);
+        }
+        return null;
+      } catch (err: any) {
+        if (scope.isUserAborted()) {
+          throw createUserAbortError();
+        }
+        if (scope.isTimedOut()) {
+          lastStatus = 504;
+          lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
+        }
+        return null;
+      } finally {
+        scope.cleanup();
       }
-      return null;
     };
 
-    const strategies: Array<() => Promise<string | null>> =
+    const strategies: Array<{ label: string; run: () => Promise<string | null> }> =
       plan.explicitMode === 'gemini_http'
-        ? [tryGeminiHttpRelay]
+        ? [{ label: 'Gemini 协议', run: tryGeminiHttpRelay }]
         : plan.preferChatFirst
-        ? [tryChatCompletionsImage, tryImagesGenerations, tryGeminiHttpRelay]
-        : [tryImagesGenerations, tryChatCompletionsImage, tryGeminiHttpRelay];
+        ? [
+            { label: '对话生图协议', run: tryChatCompletionsImage },
+            { label: '标准生图协议', run: tryImagesGenerations },
+            ...(plan.geminiHttpEndpoint ? [{ label: 'Gemini 协议', run: tryGeminiHttpRelay }] : []),
+          ]
+        : [
+            { label: '标准生图协议', run: tryImagesGenerations },
+            { label: '对话生图协议', run: tryChatCompletionsImage },
+            ...(plan.geminiHttpEndpoint ? [{ label: 'Gemini 协议', run: tryGeminiHttpRelay }] : []),
+          ];
 
-    for (const runStrategy of strategies) {
-      const result = await runStrategy();
+    for (let i = 0; i < strategies.length; i++) {
+      if (opts.signal?.aborted) throw createUserAbortError();
+      const result = await strategies[i].run();
       if (result) return result;
+      if (i < strategies.length - 1 && !opts.signal?.aborted) {
+        emitProgress({
+          stage: 'fallback',
+          model: imageModel,
+          message: `${strategies[i].label}未返回图片（${lastStatus ? `HTTP ${lastStatus}` : '无有效结果'}），正在切换【${strategies[i + 1].label}】…`,
+        });
+      }
     }
 
     const triedSummary = triedUrls.slice(0, 3).join(' , ');
@@ -1732,17 +1960,60 @@ export async function generateImageUnified(opts: {
   const ai = getGeminiClient(plan.apiKey, plan.baseUrl);
   const imageModel = plan.model || DEFAULT_GEMINI_IMAGE_MODEL;
 
-  const response = await ai.models.generateContent({
+  emitProgress({
+    stage: 'request',
     model: imageModel,
-    contents: {
-      parts: [{ text: finalPrompt }],
-    },
-    config: {
-      imageConfig: {
-        aspectRatio: validRatio as any,
-      },
-    },
+    endpoint: plan.baseUrl ? formatEndpointForLog(plan.baseUrl) : 'generativelanguage.googleapis.com',
+    message: `正在请求 Google Gemini 原生生图模型（${imageModel}，单次超时上限 ${timeoutSec} 秒）…`,
   });
+
+  const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
+  let response: any;
+  try {
+    const abortPromise = new Promise<never>((_, reject) => {
+      if (scope.signal.aborted) {
+        reject(scope.isUserAborted() ? createUserAbortError() : new Error(`Gemini 生图请求超时（${timeoutSec} 秒未返回）`));
+        return;
+      }
+      scope.signal.addEventListener(
+        'abort',
+        () => {
+          reject(
+            scope.isUserAborted()
+              ? createUserAbortError()
+              : new Error(`Gemini 生图请求超时（${timeoutSec} 秒未返回），请检查网络或更换生图模型`)
+          );
+        },
+        { once: true }
+      );
+    });
+
+    response = await Promise.race([
+      ai.models.generateContent({
+        model: imageModel,
+        contents: {
+          parts: [{ text: finalPrompt }],
+        },
+        config: {
+          abortSignal: scope.signal,
+          imageConfig: {
+            aspectRatio: validRatio as any,
+          },
+        },
+      }),
+      abortPromise,
+    ]);
+  } catch (err: any) {
+    if (scope.isUserAborted()) {
+      throw createUserAbortError();
+    }
+    if (scope.isTimedOut()) {
+      throw new Error(`Gemini 生图请求超时（${timeoutSec} 秒未返回），请检查网络连接或在「接口」中调整超时时间。`);
+    }
+    throw err;
+  } finally {
+    scope.cleanup();
+  }
 
   for (const part of response.candidates?.[0]?.content?.parts ?? []) {
     if (part.inlineData?.data) {

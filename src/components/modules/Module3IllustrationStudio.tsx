@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useStory } from '../../context/StoryContext';
 import { STYLE_MODES } from '../../data/defaultData';
 import { CoverFocusY, IllustrationItem } from '../../types/story';
@@ -20,6 +20,9 @@ import {
   EyeOff,
   Type,
   ExternalLink,
+  Square,
+  Loader2,
+  Clock,
 } from 'lucide-react';
 import {
   TEXT_COVER_TEMPLATES,
@@ -160,8 +163,34 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeGeneratingId, setActiveGeneratingId] = useState<string | null>(null);
+  const [genElapsedSec, setGenElapsedSec] = useState<number>(0);
+  const [genStatusText, setGenStatusText] = useState<string>('');
+  const [genSteps, setGenSteps] = useState<{ time: string; text: string }[]>([]);
+  const [genInfoNotice, setGenInfoNotice] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isMakingTextCover, setIsMakingTextCover] = useState(false);
+
+  const imageAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!activeGeneratingId) {
+      setGenElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setGenElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setGenElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeGeneratingId]);
+
+  useEffect(() => {
+    return () => {
+      imageAbortRef.current?.abort();
+      imageAbortRef.current = null;
+    };
+  }, []);
 
   const coverFocusY: CoverFocusY = currentProject.wechatDraft?.coverFocusY || 'center';
   const focusPosClass =
@@ -267,15 +296,50 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
     }
   };
 
+  const pushGenStep = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    setGenStatusText(clean);
+    const timeStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    setGenSteps((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].text === clean) return prev;
+      return [...prev.slice(-4), { time: timeStr, text: clean }];
+    });
+  };
+
+  const handleStopGenerate = () => {
+    if (imageAbortRef.current) {
+      imageAbortRef.current.abort();
+      imageAbortRef.current = null;
+    }
+    setActiveGeneratingId(null);
+    setGenStatusText('');
+    setGenSteps([]);
+    setGenerateError(null);
+    setGenInfoNotice('已手动停止本次生图，可随时调整提示词或重新生成。');
+  };
+
   const handleGenerateImage = async (item: IllustrationItem) => {
+    // Cancel any previous in-flight image request cleanly
+    if (imageAbortRef.current) {
+      imageAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    imageAbortRef.current = controller;
+
     setActiveGeneratingId(item.id);
     setGenerateError(null);
+    setGenInfoNotice(null);
+    setGenSteps([]);
+    pushGenStep('正在连接后端生图服务…');
+
     const presetObj = STYLE_PRESETS.find((s) => s.name === selectedStyle);
 
     try {
-      const res = await fetch('/api/generate-image-ai', {
+      const res = await fetch('/api/generate-image-ai-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           promptEn: `${item.promptEn}, ${presetObj?.enTag || selectedStyle}`,
           promptZh: item.promptZh,
@@ -284,27 +348,100 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
         }),
       });
 
-      const rawText = await res.text();
-      let data: any = {};
-      try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        data = { success: false, error: `生图接口返回异常 (${res.status})，请检查生图接口配置` };
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+      // Fallback if proxy/server returned non-SSE JSON response
+      if (!contentType.includes('text/event-stream') || !res.body) {
+        const rawText = await res.text();
+        let data: any = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = { success: false, error: `生图接口返回异常 (${res.status})，请检查生图接口配置` };
+        }
+        if (data.success && data.imageUrl) {
+          updateProject((prev) => ({
+            ...prev,
+            illustrations: prev.illustrations.map((ill) =>
+              ill.id === item.id ? { ...ill, generatedImageUrl: data.imageUrl } : ill
+            ),
+          }));
+        } else if (data.aborted) {
+          setGenInfoNotice('已手动停止本次生图。');
+        } else {
+          setGenerateError(data.error || '图像生成未成功');
+        }
+        return;
       }
-      if (data.success && data.imageUrl) {
-        updateProject((prev) => ({
-          ...prev,
-          illustrations: prev.illustrations.map((ill) =>
-            ill.id === item.id ? { ...ill, generatedImageUrl: data.imageUrl } : ill
-          ),
-        }));
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let gotTerminalEvent = false;
+
+      const handleSsePayload = (payload: any) => {
+        if (!payload || typeof payload !== 'object') return;
+        if (payload.type === 'progress' && payload.message) {
+          pushGenStep(String(payload.message));
+        } else if (payload.type === 'done' && payload.imageUrl) {
+          gotTerminalEvent = true;
+          updateProject((prev) => ({
+            ...prev,
+            illustrations: prev.illustrations.map((ill) =>
+              ill.id === item.id ? { ...ill, generatedImageUrl: payload.imageUrl } : ill
+            ),
+          }));
+        } else if (payload.type === 'error') {
+          gotTerminalEvent = true;
+          if (payload.aborted) {
+            setGenInfoNotice('已手动停止本次生图。');
+          } else {
+            setGenerateError(payload.error || '图像生成未成功');
+          }
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            handleSsePayload(JSON.parse(jsonStr));
+          } catch {
+            // ignore incomplete SSE chunks
+          }
+        }
+      }
+
+      if (buffer.trim().startsWith('data:')) {
+        try {
+          handleSsePayload(JSON.parse(buffer.trim().slice(5).trim()));
+        } catch {
+          // ignore trailing partial chunk
+        }
+      }
+
+      if (!gotTerminalEvent && !controller.signal.aborted) {
+        setGenerateError('生图连接意外中断，未收到结果，请重试或检查生图接口。');
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        setGenInfoNotice('已手动停止本次生图，可随时调整提示词或重新生成。');
       } else {
-        setGenerateError(data.error || '图像生成未成功');
+        setGenerateError(err?.message || '生成请求超时或网络异常');
       }
-    } catch {
-      setGenerateError('生成请求超时或网络异常');
     } finally {
-      setActiveGeneratingId(null);
+      if (imageAbortRef.current === controller) {
+        imageAbortRef.current = null;
+        setActiveGeneratingId(null);
+      }
     }
   };
 
@@ -448,6 +585,22 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
         </div>
       )}
 
+      {genInfoNotice && !generateError && !activeGeneratingId && (
+        <div className="p-2.5 bg-stone-100 dark:bg-stone-800/80 text-stone-700 dark:text-stone-300 text-xs rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-between gap-3 shrink-0">
+          <span className="flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+            <span>{genInfoNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setGenInfoNotice(null)}
+            className="text-2xs text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 shrink-0"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
       {/* Main Split-Pane Illustration Studio */}
       {illustrations.length > 0 && activeItem ? (
         <div className="desk:flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-4">
@@ -499,8 +652,17 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                     <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate mt-0.5">
                       {item.placement}
                     </div>
-                    <div className="text-2xs text-stone-400 truncate mt-0.5">
-                      {item.generatedImageUrl ? '图像已就绪' : '待生成或上传'}
+                    <div className="text-2xs text-stone-400 truncate mt-0.5 flex items-center gap-1">
+                      {activeGeneratingId === item.id ? (
+                        <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          <span>AI 生图中 ({genElapsedSec}s)…</span>
+                        </span>
+                      ) : item.generatedImageUrl ? (
+                        '图像已就绪'
+                      ) : (
+                        '待生成或上传'
+                      )}
                     </div>
                   </div>
 
@@ -558,14 +720,43 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                   />
                 </label>
 
-                <button
-                  onClick={() => handleGenerateImage(activeItem)}
-                  disabled={activeGeneratingId === activeItem.id}
-                  className="px-4 py-1.5 text-xs font-semibold bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 rounded-lg hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <RotateCw className={`w-3.5 h-3.5 ${activeGeneratingId === activeItem.id ? 'animate-spin' : ''}`} />
-                  <span>{activeGeneratingId === activeItem.id ? 'AI 生成中...' : 'AI 一键生成'}</span>
-                </button>
+                {activeGeneratingId === activeItem.id ? (
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1.5 text-2xs font-medium rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>生图中 {genElapsedSec}s</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleStopGenerate}
+                      className="px-3.5 py-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg flex items-center gap-1.5 shadow-2xs transition-colors"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>停止生成</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    {activeGeneratingId && (
+                      <button
+                        type="button"
+                        onClick={handleStopGenerate}
+                        className="px-2.5 py-1.5 text-2xs font-semibold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg flex items-center gap-1"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>停止当前任务 ({genElapsedSec}s)</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateImage(activeItem)}
+                      className="px-4 py-1.5 text-xs font-semibold bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 rounded-lg hover:opacity-90 flex items-center gap-1.5"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      <span>{activeItem.generatedImageUrl ? '重新生成' : 'AI 一键生成'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -591,8 +782,51 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                     </div>
                   )}
 
+                  {/* Real-time Generation Progress & Stop Overlay */}
+                  {activeGeneratingId === activeItem.id && (
+                    <div className="absolute inset-0 z-20 bg-stone-950/80 backdrop-blur-xs text-white p-4 flex flex-col items-center justify-center text-center gap-2.5">
+                      <div className="flex items-center gap-2 text-amber-400">
+                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        <span className="text-xs font-bold tracking-wide">
+                          AI 正在绘制 · 已耗时 {genElapsedSec} 秒
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-stone-100 font-medium leading-relaxed max-w-[92%] break-all">
+                        {genStatusText || '正在请求生图接口…'}
+                      </div>
+
+                      {genSteps.length > 1 && (
+                        <div className="w-full max-w-[92%] bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-left space-y-0.5 max-h-20 overflow-y-auto">
+                          {genSteps.slice(-3).map((st, i) => (
+                            <div key={i} className="text-[10px] font-mono text-stone-300 truncate">
+                              [{st.time}] {st.text}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={handleStopGenerate}
+                          className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>停止生成</span>
+                        </button>
+                      </div>
+
+                      {genElapsedSec >= 20 && (
+                        <p className="text-[10px] text-stone-400 max-w-[90%]">
+                          生图模型通常需 15–45 秒；若长时间无响应，可点击“停止生成”并检查接口配置或换用免费文字封面。
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Real 2.35:1 Safe Zone & Title Mask Overlay */}
-                  {activeItem.type === 'cover' && showSafeZone && (
+                  {activeItem.type === 'cover' && showSafeZone && activeGeneratingId !== activeItem.id && (
                     <div className="pointer-events-none absolute inset-0 flex flex-col justify-center">
                       <div className="w-full aspect-[2.35/1] border-y-2 border-dashed border-amber-400/90 relative flex flex-col justify-end">
                         <div className="px-2 py-0.5 bg-amber-500/80 text-white text-[10px] font-semibold self-start">

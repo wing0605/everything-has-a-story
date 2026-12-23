@@ -30,6 +30,7 @@ import {
   resolveImageGenerationPlan,
   extractImageFromChatCompletion,
   extractImageFromGeminiResponse,
+  generateImageUnified,
   formatApiError,
 } from '../server/services/llm.js';
 import {
@@ -832,6 +833,34 @@ test('resolveImageGenerationPlan guards text-only providers, routes Gemini OpenA
   );
   assert.equal(formatted.status, 404);
   assert.ok(formatted.message.includes('未提供 /images/generations'));
+
+  const userAbortErr = Object.assign(new Error('生图已手动停止'), { code: 'USER_ABORTED' });
+  const formattedAbort = formatApiError(userAbortErr);
+  assert.equal(formattedAbort.status, 499);
+  assert.ok(formattedAbort.message.includes('已手动停止'));
+
+  const formattedTimeout = formatApiError(new Error('Gemini 生图请求超时（75 秒未返回）'));
+  assert.equal(formattedTimeout.status, 504);
+  assert.ok(formattedTimeout.message.includes('75 秒未返回'));
+});
+
+test('generateImageUnified stops immediately when AbortSignal is already aborted', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () =>
+      generateImageUnified({
+        promptEn: 'a quiet bookstore',
+        apiConfig: {
+          provider: 'universal',
+          baseUrl: 'https://relay.example.com/v1',
+          apiKey: 'sk-test',
+          imageModel: 'dall-e-3',
+        },
+        signal: controller.signal,
+      }),
+    (err: any) => err?.code === 'USER_ABORTED' && String(err?.message).includes('已手动停止')
+  );
 });
 
 test('documentParser imports Markdown, TXT, HTML (with XSS stripping), Paste, and real .docx ZIP with embedded image', async () => {

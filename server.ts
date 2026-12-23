@@ -948,6 +948,14 @@ app.post('/api/generate-image-ai', async (req: Request, res: Response) => {
     apiConfig?: UniversalApiConfig;
   };
 
+  const controller = new AbortController();
+  const handleClose = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', handleClose);
+
   try {
     const rawImageUrl = await generateImageUnified({
       promptEn,
@@ -956,18 +964,132 @@ app.post('/api/generate-image-ai', async (req: Request, res: Response) => {
       apiConfig,
       usageAction: 'generate-image-ai',
       usageActionLabel: 'AI 插图生成',
+      signal: controller.signal,
     });
+    if (controller.signal.aborted || res.writableEnded) return;
     const finalUrl = rawImageUrl.startsWith('data:image/')
       ? await saveDataUrlToLocalDisk(rawImageUrl, 'ai')
       : rawImageUrl;
+    if (res.writableEnded) return;
     return res.json({ success: true, imageUrl: finalUrl });
   } catch (error: any) {
-    console.error('Error generating image via AI:', error);
+    if (controller.signal.aborted && res.writableEnded) return;
+    if (error?.code !== 'USER_ABORTED') {
+      console.error('Error generating image via AI:', error);
+    }
     const formatted = formatApiError(error);
+    if (res.writableEnded) return;
     return res.status(formatted.status).json({
       success: false,
+      aborted: error?.code === 'USER_ABORTED',
       error: formatted.message,
     });
+  } finally {
+    res.off('close', handleClose);
+  }
+});
+
+app.post('/api/generate-image-ai-stream', async (req: Request, res: Response) => {
+  const { promptEn, promptZh, aspectRatio, apiConfig } = req.body as {
+    promptEn?: string;
+    promptZh?: string;
+    aspectRatio?: string;
+    apiConfig?: UniversalApiConfig;
+  };
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const controller = new AbortController();
+  const sendEvent = (payload: Record<string, any>) => {
+    if (res.writableEnded || controller.signal.aborted) return;
+    try {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    } catch {
+      // ignore write errors on closed sockets
+    }
+  };
+
+  const heartbeat = setInterval(() => {
+    if (res.writableEnded || controller.signal.aborted) return;
+    try {
+      res.write(`: keepalive\n\n`);
+    } catch {
+      // ignore
+    }
+  }, 5000);
+
+  const handleClose = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', handleClose);
+
+  try {
+    sendEvent({
+      type: 'progress',
+      stage: 'init',
+      message: '已提交生图任务，正在初始化接口配置…',
+    });
+
+    const rawImageUrl = await generateImageUnified({
+      promptEn,
+      promptZh,
+      aspectRatio,
+      apiConfig,
+      usageAction: 'generate-image-ai',
+      usageActionLabel: 'AI 插图生成',
+      signal: controller.signal,
+      onProgress: (ev) => {
+        sendEvent({ type: 'progress', ...ev });
+      },
+    });
+
+    if (controller.signal.aborted || res.writableEnded) return;
+
+    let finalUrl = rawImageUrl;
+    if (rawImageUrl.startsWith('data:image/')) {
+      sendEvent({
+        type: 'progress',
+        stage: 'saving',
+        message: '图片已生成，正在写入本地缓存…',
+      });
+      finalUrl = await saveDataUrlToLocalDisk(rawImageUrl, 'ai');
+    }
+
+    if (controller.signal.aborted || res.writableEnded) return;
+    sendEvent({
+      type: 'done',
+      success: true,
+      imageUrl: finalUrl,
+    });
+    res.end();
+  } catch (error: any) {
+    if (error?.code !== 'USER_ABORTED') {
+      console.error('Error generating image via AI stream:', error);
+    }
+    if (!res.writableEnded) {
+      const formatted = formatApiError(error);
+      try {
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'error',
+            aborted: error?.code === 'USER_ABORTED',
+            error: formatted.message,
+          })}\n\n`
+        );
+        res.end();
+      } catch {
+        // ignore
+      }
+    }
+  } finally {
+    clearInterval(heartbeat);
+    res.off('close', handleClose);
   }
 });
 

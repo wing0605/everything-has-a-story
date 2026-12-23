@@ -258,9 +258,9 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
 
       if (enableCoverImage && illustrations.length > 0) {
         const cover = illustrations[0];
-        appendLog('正在为封面首图调用生图接口...');
+        appendLog('正在为封面首图调用生图接口（可随时点击“中止流水线”取消）...');
         try {
-          const imgRes = await fetch('/api/generate-image-ai', {
+          const imgRes = await fetch('/api/generate-image-ai-stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal,
@@ -271,16 +271,57 @@ export const AutoPipelineModal: React.FC<{ isOpen: boolean; onClose: () => void 
               apiConfig,
             }),
           });
-          const imgData = await imgRes.json();
-          if (imgData?.success && imgData?.imageUrl) {
+          let finalImgUrl = '';
+          let imgErrMsg = '';
+          const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/event-stream') && imgRes.body) {
+            const reader = imgRes.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buf = '';
+            while (true) {
+              const { done: streamDone, value } = await reader.read();
+              if (streamDone) break;
+              buf += decoder.decode(value, { stream: true });
+              const lines = buf.split('\n');
+              buf = lines.pop() || '';
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith('data:')) continue;
+                try {
+                  const ev = JSON.parse(line.slice(5).trim());
+                  if (ev.type === 'progress' && ev.message) {
+                    appendLog(`封面生图：${ev.message}`);
+                  } else if (ev.type === 'done' && ev.imageUrl) {
+                    finalImgUrl = ev.imageUrl;
+                  } else if (ev.type === 'error') {
+                    imgErrMsg = ev.error || '生图未成功';
+                  }
+                } catch {
+                  // ignore partial chunk
+                }
+              }
+            }
+          } else {
+            const imgData = await imgRes.json().catch(() => ({}));
+            if (imgData?.success && imgData?.imageUrl) {
+              finalImgUrl = imgData.imageUrl;
+            } else {
+              imgErrMsg = imgData?.error || '未返回图片数据';
+            }
+          }
+
+          if (finalImgUrl) {
             illustrations = illustrations.map((item, idx) =>
-              idx === 0 ? { ...item, generatedImageUrl: imgData.imageUrl } : item
+              idx === 0 ? { ...item, generatedImageUrl: finalImgUrl } : item
             );
             appendLog('封面首图生成成功！');
           } else {
-            appendLog(`封面生图跳过：${imgData?.error || '未返回图片数据'}`);
+            appendLog(`封面生图跳过：${imgErrMsg || '未返回图片数据'}`);
           }
         } catch (imgErr: any) {
+          if (imgErr?.name === 'AbortError' || signal.aborted) {
+            throw imgErr;
+          }
           appendLog(`封面生图跳过：${imgErr?.message || '请求未完成'}`);
         }
       }
