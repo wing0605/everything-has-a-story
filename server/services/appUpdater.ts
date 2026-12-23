@@ -408,10 +408,34 @@ export async function checkForUpdates(repoOverride?: string): Promise<UpdateChec
   }
 }
 
+async function renameWithWindowsRetry(
+  src: string,
+  dest: string,
+  maxAttempts = 6
+): Promise<void> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await fs.promises.rename(src, dest);
+      return;
+    } catch (err: any) {
+      lastErr = err;
+      const code = String(err?.code || '');
+      if (attempt < maxAttempts && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+        await new Promise((resolve) => setTimeout(resolve, 120 * attempt));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 async function fetchWithSafeRedirects(
   initialUrl: string,
   headers: Record<string, string>,
-  maxRedirects = 5
+  maxRedirects = 5,
+  signal?: AbortSignal
 ): Promise<globalThis.Response> {
   let currentUrl = assertSafeUpdateDownloadUrl(initialUrl);
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -422,10 +446,32 @@ async function fetchWithSafeRedirects(
       delete hopHeaders.Authorization;
     }
 
-    const res = await appFetch(currentUrl, {
-      headers: hopHeaders,
-      redirect: 'manual',
-    });
+    const hopSignal = signal || AbortSignal.timeout(30_000);
+    let res: globalThis.Response;
+    try {
+      res = await appFetch(currentUrl, {
+        headers: hopHeaders,
+        redirect: 'manual',
+        signal: hopSignal,
+      });
+    } catch (err: any) {
+      // Defensive fallback if an Electron shell without net.request rejects `redirect: 'manual'`
+      if (/redirect was cancelled/i.test(String(err?.message || '')) && !hopHeaders.Authorization) {
+        const followed = await appFetch(currentUrl, {
+          headers: hopHeaders,
+          redirect: 'follow',
+          signal: hopSignal,
+        });
+        if (followed.url) {
+          assertSafeUpdateDownloadUrl(followed.url);
+        }
+        if (!followed.ok) {
+          throw new Error(`下载更新文件失败 (HTTP ${followed.status})`);
+        }
+        return followed;
+      }
+      throw err;
+    }
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
@@ -456,9 +502,29 @@ async function downloadFileWithProgress(
     hasToken && asset.apiUrl ? 'application/octet-stream' : '*/*'
   );
 
-  const res = await fetchWithSafeRedirects(downloadUrl, headers);
+  const downloadController = new AbortController();
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetStallTimer = (ms: number) => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      downloadController.abort();
+    }, ms);
+  };
+  resetStallTimer(30_000);
+
+  let res: globalThis.Response;
+  try {
+    res = await fetchWithSafeRedirects(downloadUrl, headers, 5, downloadController.signal);
+  } catch (err) {
+    if (stallTimer) clearTimeout(stallTimer);
+    if (downloadController.signal.aborted) {
+      throw new Error('连接 GitHub 下载服务器超时（30秒），请检查网络或代理后重试');
+    }
+    throw err;
+  }
   const contentLength = Number(res.headers.get('content-length')) || asset.size || 0;
   if (contentLength > maxBytes) {
+    if (stallTimer) clearTimeout(stallTimer);
     throw new Error(`更新文件体积超出安全上限 (${Math.round(maxBytes / 1024 / 1024)}MB)`);
   }
 
@@ -469,6 +535,7 @@ async function downloadFileWithProgress(
   let downloaded = 0;
 
   try {
+    resetStallTimer(45_000);
     const reader = res.body?.getReader();
     if (!reader) {
       const arr = Buffer.from(await res.arrayBuffer());
@@ -483,6 +550,7 @@ async function downloadFileWithProgress(
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
+        resetStallTimer(45_000);
         downloaded += value.byteLength;
         if (downloaded > maxBytes) {
           throw new Error('更新文件体积超出安全上限，已中止下载');
@@ -502,14 +570,19 @@ async function downloadFileWithProgress(
       }
     }
 
+    if (stallTimer) clearTimeout(stallTimer);
     await new Promise<void>((resolve, reject) => {
       writer.end((err?: Error | null) => (err ? reject(err) : resolve()));
     });
-    await fs.promises.rename(tmpPath, destPath);
+    await renameWithWindowsRetry(tmpPath, destPath);
     return { sha256: hash.digest('hex'), totalBytes: downloaded };
   } catch (err) {
+    if (stallTimer) clearTimeout(stallTimer);
     writer.destroy();
     await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+    if (downloadController.signal.aborted) {
+      throw new Error('更新包下载长时间无响应（超过 45 秒），请检查网络或代理后重试');
+    }
     throw err;
   }
 }
@@ -639,7 +712,7 @@ export async function extractAndActivateHotBundle(
 
     await fs.promises.mkdir(versionsDir, { recursive: true });
     await fs.promises.rm(finalDir, { recursive: true, force: true });
-    await fs.promises.rename(stagingDir, finalDir);
+    await renameWithWindowsRetry(stagingDir, finalDir);
 
     // Atomically write active.json pointer for electron/main.cjs
     const activePointerPath = path.resolve(hotUpdateRoot, 'active.json');
@@ -657,7 +730,7 @@ export async function extractAndActivateHotBundle(
       ),
       'utf-8'
     );
-    await fs.promises.rename(tmpPointer, activePointerPath);
+    await renameWithWindowsRetry(tmpPointer, activePointerPath);
 
     // Clean up older version folders (keep latest 2 for safety)
     try {

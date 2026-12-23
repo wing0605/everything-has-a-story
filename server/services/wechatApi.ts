@@ -4,6 +4,7 @@ import type { Express, Request, Response } from 'express';
 import { LOCAL_IMAGES_DIR } from './localDb.js';
 import { getEnvFilePath, getBundledAssetsDir } from './runtimePaths.js';
 import { upsertLocalEnvVars, readLocalEnvVar, maskSecretValue } from './envFile.js';
+import { appFetch, formatFetchErrorDetail } from './httpFetch.js';
 
 interface CachedToken {
   token: string;
@@ -250,7 +251,7 @@ async function getWeChatStableToken(
 
   try {
     // Official WeChat recommended stable_token endpoint (avoids multi-process invalidation)
-    const res = await fetch('https://api.weixin.qq.com/cgi-bin/stable_token', {
+    const res = await appFetch('https://api.weixin.qq.com/cgi-bin/stable_token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -335,7 +336,7 @@ async function resolveImageToBuffer(
     try {
       let res: globalThis.Response | null = null;
       for (let hop = 0; hop <= 3; hop++) {
-        res = await fetch(currentUrl, {
+        res = await appFetch(currentUrl, {
           signal: controller.signal,
           redirect: 'manual',
         });
@@ -374,7 +375,7 @@ async function uploadWeChatThumb(
   const blob = new Blob([new Uint8Array(img.buffer)], { type: img.mime });
   formData.append('media', blob, img.filename);
 
-  const res = await fetch(
+  const res = await appFetch(
     `https://api.weixin.qq.com/cgi-bin/material/add_material?access_token=${encodeURIComponent(
       accessToken
     )}&type=image`,
@@ -402,7 +403,7 @@ async function uploadWeChatInlineImage(
   const blob = new Blob([new Uint8Array(img.buffer)], { type: img.mime });
   formData.append('media', blob, img.filename);
 
-  const res = await fetch(
+  const res = await appFetch(
     `https://api.weixin.qq.com/cgi-bin/media/uploadimg?access_token=${encodeURIComponent(accessToken)}`,
     {
       method: 'POST',
@@ -488,7 +489,7 @@ export function registerWeChatRoutes(app: Express) {
     try {
       const { token, expiresIn } = await getWeChatStableToken(appId, appSecret, true);
       // Also probe draft/count to confirm Draft Box API permission
-      const countRes = await fetch(
+      const countRes = await appFetch(
         `https://api.weixin.qq.com/cgi-bin/draft/count?access_token=${encodeURIComponent(token)}`
       );
       const countData: any = await countRes.json();
@@ -515,7 +516,7 @@ export function registerWeChatRoutes(app: Express) {
         success: false,
         errcode: err?.errcode,
         whitelistIp: err?.whitelistIp || null,
-        error: err?.message || '连接微信公众平台失败',
+        error: formatFetchErrorDetail(err) || '连接微信公众平台失败',
       });
     }
   });
@@ -533,7 +534,7 @@ export function registerWeChatRoutes(app: Express) {
     const count = Math.min(20, Math.max(1, Number(req.query.count) || 8));
     try {
       const { token } = await getWeChatStableToken(appId, appSecret);
-      const listRes = await fetch(
+      const listRes = await appFetch(
         `https://api.weixin.qq.com/cgi-bin/draft/batchget?access_token=${encodeURIComponent(token)}`,
         {
           method: 'POST',
@@ -774,7 +775,7 @@ export async function executeWeChatDraftPush(payload: WeChatPushPayload): Promis
 
     // Step 3: Either update existing draft (draft/update) or create new draft (draft/add)
     if (data.updateMediaId) {
-      const updateRes = await fetch(
+      const updateRes = await appFetch(
         `https://api.weixin.qq.com/cgi-bin/draft/update?access_token=${encodeURIComponent(accessToken)}`,
         {
           method: 'POST',
@@ -811,7 +812,7 @@ export async function executeWeChatDraftPush(payload: WeChatPushPayload): Promis
       };
     }
 
-    const draftRes = await fetch(
+    const draftRes = await appFetch(
       `https://api.weixin.qq.com/cgi-bin/draft/add?access_token=${encodeURIComponent(accessToken)}`,
       {
         method: 'POST',
@@ -849,7 +850,7 @@ export async function executeWeChatDraftPush(payload: WeChatPushPayload): Promis
       statusCode: 500,
       errcode: err?.errcode,
       whitelistIp: err?.whitelistIp || null,
-      error: err?.message || '推送微信草稿箱失败',
+      error: formatFetchErrorDetail(err) || '推送微信草稿箱失败',
     };
   }
 }

@@ -1,3 +1,5 @@
+import { appFetch } from './httpFetch.js';
+
 export interface HotTrendItem {
   id: string;
   title: string;
@@ -61,7 +63,7 @@ const FALLBACK_HOT_TRENDS: HotTrendItem[] = [
 ];
 
 async function fetchBaiduHot(): Promise<HotTrendItem[]> {
-  const res = await fetch('https://top.baidu.com/api/board?platform=wise&tab=realtime', {
+  const res = await appFetch('https://top.baidu.com/api/board?platform=wise&tab=realtime', {
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
@@ -88,7 +90,7 @@ async function fetchBaiduHot(): Promise<HotTrendItem[]> {
 }
 
 async function fetchToutiaoHot(): Promise<HotTrendItem[]> {
-  const res = await fetch('https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc', {
+  const res = await appFetch('https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc', {
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',

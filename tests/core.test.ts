@@ -1377,6 +1377,36 @@ test('httpFetch routes non-loopback requests via Electron net.fetch hook, bypass
     const r2 = await appFetch('http://127.0.0.1:11434/v1/models');
     assert.deepEqual(await r2.json(), { via: 'node' });
     assert.deepEqual(calledGlobal, ['http://127.0.0.1:11434/v1/models']);
+
+    // Manual redirect inside Electron must route via net.request and return real 302 + Location
+    const prevReqHook = (globalThis as any).__ELECTRON_NET_REQUEST__;
+    try {
+      resetElectronFetchCacheForTest();
+      (globalThis as any).__ELECTRON_NET_REQUEST__ = () => {
+        const listeners: Record<string, Array<(...args: any[]) => void>> = {};
+        return {
+          setHeader() {},
+          write() {},
+          abort() {},
+          on(ev: string, fn: (...args: any[]) => void) {
+            (listeners[ev] ||= []).push(fn);
+          },
+          end() {
+            for (const fn of listeners.redirect || []) {
+              fn(302, 'GET', 'https://objects.githubusercontent.com/release/bundle.zip', {});
+            }
+          },
+        };
+      };
+      const r3 = await appFetch('https://github.com/org/repo/releases/download/v1.1.9/update.zip', {
+        redirect: 'manual',
+      });
+      assert.equal(r3.status, 302);
+      assert.equal(r3.headers.get('location'), 'https://objects.githubusercontent.com/release/bundle.zip');
+    } finally {
+      if (prevReqHook === undefined) delete (globalThis as any).__ELECTRON_NET_REQUEST__;
+      else (globalThis as any).__ELECTRON_NET_REQUEST__ = prevReqHook;
+    }
   } finally {
     if (prevHook === undefined) delete (globalThis as any).__ELECTRON_NET_FETCH__;
     else (globalThis as any).__ELECTRON_NET_FETCH__ = prevHook;

@@ -1,4 +1,5 @@
 import { getRealTimeHotTrends } from './hotTrends.js';
+import { appFetch } from './httpFetch.js';
 
 export type WebSearchProvider =
   | 'builtin'
@@ -194,7 +195,7 @@ export function parseBingNewsRss(xml: string, limit = 6): WebSearchResultItem[] 
 
 async function searchBingNewsRss(query: string, limit = 6): Promise<WebSearchResultItem[]> {
   const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss&mkt=zh-CN`;
-  const res = await fetch(url, {
+  const res = await appFetch(url, {
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
@@ -209,7 +210,7 @@ async function searchBingNewsRss(query: string, limit = 6): Promise<WebSearchRes
 
 async function searchDuckDuckGoLite(query: string, limit = 6): Promise<WebSearchResultItem[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, {
+  const res = await appFetch(url, {
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
@@ -252,7 +253,7 @@ async function searchBocha(query: string, apiKey: string, limit = 6): Promise<We
   if (!apiKey) {
     throw new Error('使用博查 AI 搜索需要填写 Search API Key（或在服务端 .env 配置 BOCHA_API_KEY）');
   }
-  const res = await fetch('https://api.bochaai.com/v1/web-search', {
+  const res = await appFetch('https://api.bochaai.com/v1/web-search', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -288,7 +289,7 @@ async function searchTavily(query: string, apiKey: string, limit = 6): Promise<W
   if (!apiKey) {
     throw new Error('使用 Tavily 搜索需要填写 Search API Key（或在服务端 .env 配置 TAVILY_API_KEY）');
   }
-  const res = await fetch('https://api.tavily.com/search', {
+  const res = await appFetch('https://api.tavily.com/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -322,7 +323,7 @@ async function searchSerper(query: string, apiKey: string, limit = 6): Promise<W
   if (!apiKey) {
     throw new Error('使用 Serper 搜索需要填写 Search API Key（或在服务端 .env 配置 SERPER_API_KEY）');
   }
-  const res = await fetch('https://google.serper.dev/news', {
+  const res = await appFetch('https://google.serper.dev/news', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -366,7 +367,7 @@ async function fetchSafeSearchWithRedirects(
     if (new URL(currentUrl).origin !== initialOrigin) {
       hopHeaders.delete('authorization');
     }
-    const res = await fetch(currentUrl, {
+    const res = await appFetch(currentUrl, {
       ...init,
       headers: hopHeaders,
       redirect: 'manual',

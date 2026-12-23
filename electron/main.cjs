@@ -343,6 +343,9 @@ if (!gotSingleLock) {
       if (net && typeof net.fetch === 'function') {
         global.__ELECTRON_NET_FETCH__ = net.fetch.bind(net);
       }
+      if (net && typeof net.request === 'function') {
+        global.__ELECTRON_NET_REQUEST__ = net.request.bind(net);
+      }
       const dataRoot = getDesktopDataRoot();
       setupAppMenu(dataRoot);
       const { url } = await bootEmbeddedServer();
