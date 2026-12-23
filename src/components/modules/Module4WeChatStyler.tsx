@@ -25,6 +25,12 @@ import {
   RichMarkdownToolbar,
   handleEditorImageFiles,
 } from '../common/RichMarkdownToolbar';
+import { CoverCropStudio, CroppedCoverPreview } from '../common/CoverCropStudio';
+import { resolveActiveCoverCrops } from '../../utils/coverCrop';
+import {
+  getFreshPublishAudit,
+  syncPublishAuditAfterDraftChange,
+} from '../../utils/publishAuditSync';
 import {
   Copy,
   Check,
@@ -278,11 +284,13 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
 
   const coverImgUrl = illustrations.find((i) => i.type === 'cover' && i.generatedImageUrl)?.generatedImageUrl;
   const coverFocusY = currentProject.wechatDraft?.coverFocusY || 'center';
-  const focusPosClass =
-    coverFocusY === 'top' ? 'object-top' : coverFocusY === 'bottom' ? 'object-bottom' : 'object-center';
+  const activeCoverCrops = useMemo(
+    () => resolveActiveCoverCrops(currentProject.wechatDraft, coverImgUrl),
+    [currentProject.wechatDraft, coverImgUrl]
+  );
+  const freshAudit = useMemo(() => getFreshPublishAudit(currentProject), [currentProject]);
   const previewDigest =
-    currentProject.publishAudit?.digest ||
-    (draft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 68);
+    (freshAudit?.digest || '').trim() || buildAutoDigest(draft.content || '', 68);
 
   const recommendedTheme = recommendThemeForStyleMode(currentProject.styleMode);
   const visibleThemes = useMemo(
@@ -318,6 +326,7 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
         ...prev.storyDraft,
         title: nextTitle,
       },
+      publishAudit: syncPublishAuditAfterDraftChange(prev, nextTitle, prev.storyDraft.content || ''),
     }));
   };
 
@@ -327,32 +336,20 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
       setRedoStack([]);
     }
     const wordCount = nextContent.replace(/\s+/g, '').length;
-    updateProject((prev) => {
-      const prevDigest = (prev.publishAudit?.digest || '').trim();
-      const prevAuto112 = buildAutoDigest(prev.storyDraft.content || '', 112);
-      const prevAuto110 = buildAutoDigest(prev.storyDraft.content || '', 110);
-      const shouldRefreshAutoDigest =
-        Boolean(prev.publishAudit) &&
-        (!prevDigest || prevDigest === prevAuto112 || prevDigest === prevAuto110);
-
-      return {
-        ...prev,
-        storyDraft: {
-          ...prev.storyDraft,
-          content: nextContent,
-          wordCount,
-          readingTimeMinutes: Math.max(1, Math.round(wordCount / 400)),
-        },
-        ...(shouldRefreshAutoDigest && prev.publishAudit
-          ? {
-              publishAudit: {
-                ...prev.publishAudit,
-                digest: buildAutoDigest(nextContent, 112),
-              },
-            }
-          : {}),
-      };
-    });
+    updateProject((prev) => ({
+      ...prev,
+      storyDraft: {
+        ...prev.storyDraft,
+        content: nextContent,
+        wordCount,
+        readingTimeMinutes: Math.max(1, Math.round(wordCount / 400)),
+      },
+      publishAudit: syncPublishAuditAfterDraftChange(
+        prev,
+        prev.storyDraft.title || prev.title || '',
+        nextContent
+      ),
+    }));
   };
 
   const handleUndo = () => {
@@ -1388,13 +1385,26 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                       </button>
                     </div>
                     {coverImgUrl ? (
-                      <div className="relative aspect-[2.35/1] w-full rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-900">
-                        <img
-                          src={withBasePath(coverImgUrl)}
-                          alt="封面预览"
-                          className={`w-full h-full object-cover ${focusPosClass}`}
-                        />
-                      </div>
+                      <CoverCropStudio
+                        imageUrl={coverImgUrl}
+                        title={draftTitle}
+                        picCrop235_1={activeCoverCrops.picCrop235_1}
+                        picCrop1_1={activeCoverCrops.picCrop1_1}
+                        focusY={coverFocusY}
+                        compact
+                        onChange={(next) => {
+                          updateProject((prev) => ({
+                            ...prev,
+                            wechatDraft: {
+                              ...(prev.wechatDraft || {}),
+                              coverFocusY: next.coverFocusY,
+                              picCrop235_1: next.picCrop235_1,
+                              picCrop1_1: next.picCrop1_1,
+                              coverCropSourceUrl: next.coverCropSourceUrl,
+                            },
+                          }));
+                        }}
+                      />
                     ) : (
                       <p className="text-2xs text-stone-500">
                         尚未设置封面图：可直接点击右上角从本地上传，或前往模块 03 用 AI 生成。
@@ -1610,10 +1620,11 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                     </div>
                     <div className="relative w-full aspect-[2.35/1] bg-stone-200 overflow-hidden">
                       {coverImgUrl ? (
-                        <img
-                          src={withBasePath(coverImgUrl)}
+                        <CroppedCoverPreview
+                          imageUrl={coverImgUrl}
                           alt="2.35:1 头条封面"
-                          className={`w-full h-full object-cover ${focusPosClass}`}
+                          cropStr={activeCoverCrops.picCrop235_1}
+                          focusY={coverFocusY}
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-xs text-stone-400">
@@ -1646,12 +1657,13 @@ export const Module4WeChatStyler: React.FC<{ onOpenWeChatPush?: () => void }> = 
                         <p className="flex-1 text-[11px] text-stone-500 leading-relaxed line-clamp-3">
                           {previewDigest || '在发布体检或推送弹窗中填写 120 字摘要，提升好友点击欲望。'}
                         </p>
-                        <div className="w-12 h-12 rounded bg-stone-200 overflow-hidden shrink-0">
+                        <div className="relative w-12 h-12 rounded bg-stone-200 overflow-hidden shrink-0">
                           {coverImgUrl ? (
-                            <img
-                              src={withBasePath(coverImgUrl)}
+                            <CroppedCoverPreview
+                              imageUrl={coverImgUrl}
                               alt="1:1 转发缩略图"
-                              className={`w-full h-full object-cover ${focusPosClass}`}
+                              cropStr={activeCoverCrops.picCrop1_1}
+                              focusY={coverFocusY}
                             />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center text-[9px] text-stone-400">

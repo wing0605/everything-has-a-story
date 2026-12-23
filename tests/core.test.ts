@@ -13,6 +13,24 @@ import {
   parsePastedContent,
 } from '../src/utils/documentParser.js';
 import {
+  isPublishAuditStale,
+  getFreshPublishAudit,
+  buildAnchoredAutoAudit,
+  syncPublishAuditAfterDraftChange,
+  hashArticleContent,
+} from '../src/utils/publishAuditSync.js';
+import {
+  TARGET_RATIO_235,
+  TARGET_RATIO_1_1,
+  buildDefaultCropRect,
+  zoomCropRect,
+  formatCropRect,
+  parseCropRect,
+  getCroppedImgStyle,
+  resolveActiveCoverCrops,
+  syncCropCenterToTarget,
+} from '../src/utils/coverCrop.js';
+import {
   createScheduledDraft,
   listScheduledDrafts,
   updateScheduledDraft,
@@ -1478,5 +1496,125 @@ test('WeChat HTML generator honors global 2em paragraph indent and preserves use
   assert.ok(htmlIndentOn.includes('text-indent: 2em;'), 'should apply text-indent: 2em when indent is true');
   assert.ok(!htmlIndentOn.includes('text-indent: 0;'), 'paragraphs should all receive 2em when indent is true');
 });
+
+test('publishAuditSync detects stale titles/digest from previously uploaded articles while preserving valid audits', () => {
+  // 1. Real user screenshot scenario: stale imported audit on a brand new article
+  const staleProject = {
+    ...DEFAULT_PROJECT,
+    id: 'project-user-real',
+    title: '厕所天天满员，今天差点拉裤兜',
+    storyDraft: {
+      ...DEFAULT_PROJECT.storyDraft,
+      title: '厕所天天满员，今天差点拉裤兜',
+      content:
+        '今天早上刚到公司喝了半杯冰美式，肚子突然一阵绞痛。我赶紧冲向楼层卫生间，结果三个坑位全都红灯满员。排队的同事眼神都很绝望，我连跑两层楼才勉强找到空位，差点就在走廊社死。以后上班真不能空腹喝冰咖啡了。',
+    },
+    publishAudit: {
+      titles: {
+        narrative: '《截天剑》开发对话录 02 | 免费素材全是日本武士、2D 拼出僵硬大饼',
+        emotional: '《截天剑》开发对话录 02 | 免费素材全是日本武士、2D 拼出僵硬大饼',
+        suspense: '《截天剑》开发对话录 02 | 免费素材全是日本武士、2D 拼出僵硬大饼',
+      },
+      digest:
+        '共创署名：策划 & 制作：莫岚 | AI 协创 & 执笔：青墨 备选标题参考：1. 《一人一 AI 做独立游戏 02：AI 画完水墨大饼转头塞给我日本武士》',
+      interactiveQuestion: '',
+      complianceTips: [],
+    },
+  };
+
+  assert.equal(
+    isPublishAuditStale(
+      staleProject.publishAudit,
+      staleProject.storyDraft.title,
+      staleProject.storyDraft.content
+    ),
+    true,
+    'must flag stale titles/digest from a previous imported article'
+  );
+  assert.equal(getFreshPublishAudit(staleProject), undefined);
+
+  // 2. Valid DEFAULT_PROJECT audit without fingerprint must NOT be flagged stale
+  assert.equal(
+    isPublishAuditStale(
+      DEFAULT_PROJECT.publishAudit,
+      DEFAULT_PROJECT.storyDraft.title,
+      DEFAULT_PROJECT.storyDraft.content
+    ),
+    false,
+    'valid demo project audit should remain fresh'
+  );
+  assert.ok(getFreshPublishAudit(DEFAULT_PROJECT)?.digest.includes('水枪'));
+
+  // 3. Anchored auto-audit refreshes cleanly when body is edited and resets on full rewrite
+  const anchored = buildAnchoredAutoAudit(
+    '厕所天天满员，今天差点拉裤兜',
+    staleProject.storyDraft.content
+  );
+  assert.equal(anchored.titles.emotional, '');
+  assert.equal(anchored.titles.suspense, '');
+  assert.equal(anchored.sourceContentHash, hashArticleContent(staleProject.storyDraft.content));
+
+  const updatedAudit = syncPublishAuditAfterDraftChange(
+    { ...staleProject, publishAudit: anchored },
+    '厕所天天满员，今天差点拉裤兜',
+    '修改后的全新开头段落：早上九点整，写字楼十五层男厕排起了长队。'
+  );
+  assert.ok(updatedAudit?.digest.includes('修改后的全新开头段落'));
+
+  const resetAudit = syncPublishAuditAfterDraftChange(
+    { ...staleProject, publishAudit: anchored },
+    '新文章',
+    '新正文',
+    { resetAudit: true }
+  );
+  assert.equal(resetAudit, undefined);
+});
+
+test('coverCrop computes exact WeChat 2.35:1 & 1:1 normalized coords, zoom, CSS projection, and URL scoping', () => {
+  const srcRatio = 16 / 9;
+
+  const rect235 = buildDefaultCropRect(srcRatio, TARGET_RATIO_235, 'top', 1);
+  assert.equal(rect235.x1, 0);
+  assert.equal(rect235.x2, 1);
+  assert.equal(rect235.y1, 0);
+  const actualPixelRatio235 = ((rect235.x2 - rect235.x1) * 1600) / ((rect235.y2 - rect235.y1) * 900);
+  assert.ok(Math.abs(actualPixelRatio235 - TARGET_RATIO_235) < 0.01);
+
+  const zoomed235 = zoomCropRect(rect235, 2, srcRatio, TARGET_RATIO_235);
+  assert.ok(Math.abs((zoomed235.x2 - zoomed235.x1) - 0.5) < 0.001);
+  const encoded = formatCropRect(zoomed235);
+  const decoded = parseCropRect(encoded);
+  assert.ok(decoded, 'encoded crop string must parse cleanly');
+
+  const style = getCroppedImgStyle(encoded);
+  assert.ok(style && style.width === '200%', '2x zoomed width should project to 200%');
+
+  const synced11 = syncCropCenterToTarget(zoomed235, srcRatio, TARGET_RATIO_1_1, 1);
+  const actualPixelRatio11 = ((synced11.x2 - synced11.x1) * 1600) / ((synced11.y2 - synced11.y1) * 900);
+  assert.ok(Math.abs(actualPixelRatio11 - 1) < 0.01);
+
+  // Scoping: custom crop only applies when coverCropSourceUrl matches current cover URL
+  const matching = resolveActiveCoverCrops(
+    {
+      picCrop235_1: encoded,
+      picCrop1_1: formatCropRect(synced11),
+      coverCropSourceUrl: '/local-images/cover-a.png',
+    },
+    '/local-images/cover-a.png'
+  );
+  assert.equal(matching.picCrop235_1, encoded);
+
+  const mismatched = resolveActiveCoverCrops(
+    {
+      picCrop235_1: encoded,
+      picCrop1_1: formatCropRect(synced11),
+      coverCropSourceUrl: '/local-images/cover-a.png',
+    },
+    '/local-images/cover-b.png'
+  );
+  assert.equal(mismatched.picCrop235_1, undefined);
+  assert.equal(mismatched.picCrop1_1, undefined);
+});
+
 
 

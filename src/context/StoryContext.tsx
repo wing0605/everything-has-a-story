@@ -8,6 +8,7 @@ import {
   WritingPersona,
 } from '../types/story';
 import { DEFAULT_API_CONFIG, DEFAULT_PERSONA, DEFAULT_PROJECT, STYLE_MODES } from '../data/defaultData';
+import { isPublishAuditStale } from '../utils/publishAuditSync';
 
 interface StoryContextType {
   currentProject: StoryProject;
@@ -60,6 +61,22 @@ const STORAGE_KEY_PRO_MODE = 'wechat_story_workbench_pro_mode_v1';
 const StoryContext = createContext<StoryContextType | null>(null);
 
 function normalizeProject(proj: StoryProject): StoryProject {
+  const mergedDraft = {
+    ...DEFAULT_PROJECT.storyDraft,
+    ...(proj.storyDraft || {}),
+  };
+  const resolvedTitle = mergedDraft.title || proj.title || '';
+  const resolvedContent = mergedDraft.content || '';
+  // Never leak DEFAULT_PROJECT's demo publishAudit onto user projects that cleared/omitted publishAudit
+  let resolvedAudit =
+    proj.id === DEFAULT_PROJECT.id
+      ? proj.publishAudit ?? DEFAULT_PROJECT.publishAudit
+      : proj.publishAudit;
+
+  if (resolvedAudit && isPublishAuditStale(resolvedAudit, resolvedTitle, resolvedContent)) {
+    resolvedAudit = undefined;
+  }
+
   return {
     ...DEFAULT_PROJECT,
     ...proj,
@@ -73,15 +90,13 @@ function normalizeProject(proj: StoryProject): StoryProject {
       ...DEFAULT_PROJECT.adaptation,
       ...(proj.adaptation || {}),
     },
-    storyDraft: {
-      ...DEFAULT_PROJECT.storyDraft,
-      ...(proj.storyDraft || {}),
-    },
+    storyDraft: mergedDraft,
     illustrations: Array.isArray(proj.illustrations) ? proj.illustrations : [],
     layoutSettings: {
       ...DEFAULT_PROJECT.layoutSettings,
       ...(proj.layoutSettings || {}),
     },
+    publishAudit: resolvedAudit,
   };
 }
 

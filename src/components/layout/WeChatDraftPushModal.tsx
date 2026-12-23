@@ -30,8 +30,10 @@ import { generateWeChatInlineHtml, WECHAT_LAYOUT_FORMATS } from '../../utils/wec
 import { buildAutoDigest } from '../../utils/documentParser';
 import { checkWeChatHardLimits, scanWeChatSensitiveWords } from '../../utils/sensitiveWordScanner';
 import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
-import { withBasePath } from '../../utils/assetUrl';
 import { STYLE_MODES } from '../../data/defaultData';
+import { CoverCropStudio } from '../common/CoverCropStudio';
+import { resolveActiveCoverCrops } from '../../utils/coverCrop';
+import { getFreshPublishAudit, hashArticleContent } from '../../utils/publishAuditSync';
 
 interface WeChatDraftPushModalProps {
   isOpen: boolean;
@@ -125,11 +127,7 @@ async function parseJsonSafe(res: Response): Promise<any> {
 
 const ENV_SNIPPET = `WECHAT_APP_ID=你的公众号AppID\nWECHAT_APP_SECRET=你的公众号AppSecret`;
 
-const FOCUS_OBJECT_POS: Record<CoverFocusY, string> = {
-  top: 'object-top',
-  center: 'object-center',
-  bottom: 'object-bottom',
-};
+
 
 const PUSH_STAGES = [
   '获取微信稳定凭证 (stable_token)',
@@ -175,9 +173,10 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
 
   // Editable article push metadata
   const coverItem = currentProject.illustrations.find((ill) => ill.type === 'cover');
+  const freshInitialAudit = getFreshPublishAudit(currentProject);
   const defaultDigest =
-    currentProject.publishAudit?.digest ||
-    (currentProject.storyDraft.content || '').replace(/[#>*`\s]+/g, '').slice(0, 110);
+    (freshInitialAudit?.digest || '').trim() ||
+    buildAutoDigest(currentProject.storyDraft.content || '', 110);
 
   const [digestInput, setDigestInput] = useState(defaultDigest);
   const [sourceUrlInput, setSourceUrlInput] = useState(
@@ -191,6 +190,15 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   );
   const [coverFocusY, setCoverFocusY] = useState<CoverFocusY>(
     currentProject.wechatDraft?.coverFocusY || 'center'
+  );
+  const initialCrops = resolveActiveCoverCrops(
+    currentProject.wechatDraft,
+    coverItem?.generatedImageUrl
+  );
+  const [picCrop235, setPicCrop235] = useState<string | undefined>(initialCrops.picCrop235_1);
+  const [picCrop11, setPicCrop11] = useState<string | undefined>(initialCrops.picCrop1_1);
+  const [coverCropSourceUrl, setCoverCropSourceUrl] = useState<string | undefined>(
+    coverItem?.generatedImageUrl
   );
   const [pushMode, setPushMode] = useState<'update' | 'create'>(
     currentProject.wechatDraft?.mediaId ? 'update' : 'create'
@@ -230,12 +238,18 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     void flushPendingSave();
     const latest = getLatestCurrentProject();
     const autoFromBody = buildAutoDigest(latest.storyDraft.content || '', 110);
-    const savedDigest = (latest.publishAudit?.digest || '').trim();
+    const freshAudit = getFreshPublishAudit(latest);
+    const savedDigest = (freshAudit?.digest || '').trim();
+    const latestCoverUrl = latest.illustrations.find((ill) => ill.type === 'cover')?.generatedImageUrl;
+    const activeCrops = resolveActiveCoverCrops(latest.wechatDraft, latestCoverUrl);
     setDigestInput(savedDigest || autoFromBody);
     setSourceUrlInput(latest.wechatDraft?.contentSourceUrl || '');
     setNeedOpenComment(latest.wechatDraft?.needOpenComment ?? true);
     setOnlyFansCanComment(latest.wechatDraft?.onlyFansCanComment ?? false);
     setCoverFocusY(latest.wechatDraft?.coverFocusY || 'center');
+    setPicCrop235(activeCrops.picCrop235_1);
+    setPicCrop11(activeCrops.picCrop1_1);
+    setCoverCropSourceUrl(latestCoverUrl);
     setPushMode(latest.wechatDraft?.mediaId ? 'update' : 'create');
     setPushError(null);
     setPushResult(null);
@@ -532,25 +546,44 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
   };
 
   const persistMetaToProject = (extra?: Partial<NonNullable<typeof currentProject.wechatDraft>>) => {
-    updateProject((prev) => ({
-      ...prev,
-      publishAudit: prev.publishAudit
-        ? { ...prev.publishAudit, digest: digestInput.trim() }
-        : {
-            titles: { narrative: title, emotional: title, suspense: title },
-            digest: digestInput.trim(),
-            interactiveQuestion: '',
-            complianceTips: [],
-          },
-      wechatDraft: {
-        ...(prev.wechatDraft || {}),
-        contentSourceUrl: sourceUrlInput.trim(),
-        needOpenComment,
-        onlyFansCanComment,
-        coverFocusY,
-        ...(extra || {}),
-      },
-    }));
+    updateProject((prev) => {
+      const freshPrevAudit = getFreshPublishAudit(prev);
+      const latestTitle = (prev.storyDraft.title || prev.title || '').trim();
+      const latestContentHash = hashArticleContent(prev.storyDraft.content || '');
+      const latestCoverUrl = prev.illustrations.find((ill) => ill.type === 'cover')?.generatedImageUrl;
+      const cropMatchesCover = !latestCoverUrl || coverCropSourceUrl === latestCoverUrl;
+
+      return {
+        ...prev,
+        publishAudit: freshPrevAudit
+          ? {
+              ...freshPrevAudit,
+              digest: digestInput.trim(),
+              sourceTitle: latestTitle,
+              sourceContentHash: latestContentHash,
+            }
+          : {
+              titles: { narrative: '', emotional: '', suspense: '' },
+              digest: digestInput.trim(),
+              interactiveQuestion: '',
+              complianceTips: [],
+              sourceTitle: latestTitle,
+              sourceContentHash: latestContentHash,
+              isAutoGenerated: false,
+            },
+        wechatDraft: {
+          ...(prev.wechatDraft || {}),
+          contentSourceUrl: sourceUrlInput.trim(),
+          needOpenComment,
+          onlyFansCanComment,
+          coverFocusY,
+          picCrop235_1: cropMatchesCover ? picCrop235 : undefined,
+          picCrop1_1: cropMatchesCover ? picCrop11 : undefined,
+          coverCropSourceUrl: cropMatchesCover ? coverCropSourceUrl : undefined,
+          ...(extra || {}),
+        },
+      };
+    });
   };
 
   const handlePushToWeChat = async () => {
@@ -608,6 +641,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           ? latestProject.wechatDraft.mediaId
           : undefined;
 
+      const cropMatchesLatestCover = coverCropSourceUrl === latestCover.generatedImageUrl;
       const res = await fetch('/api/wechat/push-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -619,6 +653,8 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           coverImageUrl: latestCover.generatedImageUrl,
           coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
+          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
+          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
           onlyFansCanComment: onlyFansCanComment ? 1 : 0,
@@ -735,6 +771,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           ? latestProject.wechatDraft.mediaId
           : undefined;
 
+      const cropMatchesLatestCover = coverCropSourceUrl === latestCover.generatedImageUrl;
       const res = await fetch('/api/wechat/schedules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -748,6 +785,8 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           coverImageUrl: latestCover.generatedImageUrl,
           coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
+          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
+          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
           onlyFansCanComment: onlyFansCanComment ? 1 : 0,
@@ -1248,63 +1287,49 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                 </div>
               </div>
 
-              {/* 3. Cover Dual-Ratio Cropper Preview */}
+              {/* 3. Cover Dual-Ratio Interactive Free Cropper */}
               <div className="rounded-xl border border-stone-200 dark:border-stone-800 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <ImageIcon className="w-4 h-4 text-stone-500" />
                     <span className="text-sm font-semibold text-stone-800 dark:text-stone-200">
-                      封面双比例实景裁切（2.35:1 头条 + 1:1 转发卡片）
+                      封面双比例自由裁切（2.35:1 头条 + 1:1 转发卡片）
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {(['top', 'center', 'bottom'] as CoverFocusY[]).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => setCoverFocusY(pos)}
-                        className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                          coverFocusY === pos
-                            ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
-                            : 'bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
-                        }`}
-                      >
-                        {pos === 'top' ? '重心偏上' : pos === 'center' ? '居中裁切' : '重心偏下'}
-                      </button>
-                    ))}
-                  </div>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                    支持自由拖动与缩放选区，推送时精确写入微信裁剪坐标
+                  </span>
                 </div>
 
                 {coverItem?.generatedImageUrl ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-                    <div className="sm:col-span-8 space-y-1.5">
-                      <div className="relative w-full aspect-[2.35/1] rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800">
-                        <img
-                          src={withBasePath(coverItem.generatedImageUrl)}
-                          alt="2.35:1 头条封面预览"
-                          className={`w-full h-full object-cover ${FOCUS_OBJECT_POS[coverFocusY]}`}
-                        />
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 py-2">
-                          <p className="text-white text-xs font-medium line-clamp-1">{title || '未命名文章'}</p>
-                        </div>
-                      </div>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                        订阅号消息列表头条展示 (2.35:1) · 推送时自动写入 pic_crop_235_1
-                      </p>
-                    </div>
-                    <div className="sm:col-span-4 space-y-1.5">
-                      <div className="w-24 h-24 rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800">
-                        <img
-                          src={withBasePath(coverItem.generatedImageUrl)}
-                          alt="1:1 聊天转发封面预览"
-                          className={`w-full h-full object-cover ${FOCUS_OBJECT_POS[coverFocusY]}`}
-                        />
-                      </div>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                        聊天转发 / 次条方图 (1:1) · pic_crop_1_1
-                      </p>
-                    </div>
-                  </div>
+                  <CoverCropStudio
+                    imageUrl={coverItem.generatedImageUrl}
+                    title={title || '未命名文章'}
+                    picCrop235_1={
+                      coverCropSourceUrl === coverItem.generatedImageUrl ? picCrop235 : undefined
+                    }
+                    picCrop1_1={
+                      coverCropSourceUrl === coverItem.generatedImageUrl ? picCrop11 : undefined
+                    }
+                    focusY={coverFocusY}
+                    defaultExpanded={false}
+                    onChange={(next) => {
+                      setPicCrop235(next.picCrop235_1);
+                      setPicCrop11(next.picCrop1_1);
+                      setCoverFocusY(next.coverFocusY);
+                      setCoverCropSourceUrl(next.coverCropSourceUrl);
+                      updateProject((prev) => ({
+                        ...prev,
+                        wechatDraft: {
+                          ...(prev.wechatDraft || {}),
+                          coverFocusY: next.coverFocusY,
+                          picCrop235_1: next.picCrop235_1,
+                          picCrop1_1: next.picCrop1_1,
+                          coverCropSourceUrl: next.coverCropSourceUrl,
+                        },
+                      }));
+                    }}
+                  />
                 ) : (
                   <div className="rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-950/40 p-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="text-xs text-stone-600 dark:text-stone-400">

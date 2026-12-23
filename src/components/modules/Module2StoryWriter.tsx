@@ -30,6 +30,7 @@ import {
   RichMarkdownToolbar,
   handleEditorImageFiles,
 } from '../common/RichMarkdownToolbar';
+import { syncPublishAuditAfterDraftChange } from '../../utils/publishAuditSync';
 
 interface GoldenOpeningOption {
   styleId: string;
@@ -104,11 +105,11 @@ export const Module2StoryWriter: React.FC = () => {
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
 
-  const applyContentWithHistory = (nextContent: string) => {
+  const applyContentWithHistory = (nextContent: string, options?: { resetAudit?: boolean }) => {
     setUndoStack((prev) => [...prev.slice(-29), content]);
     setRedoStack([]);
     setContent(nextContent);
-    syncDraft({ content: nextContent });
+    syncDraft({ content: nextContent, resetAudit: options?.resetAudit });
   };
 
   const handleUndo = () => {
@@ -152,6 +153,7 @@ export const Module2StoryWriter: React.FC = () => {
     protagonist?: string;
     outline?: StoryOutlineBeat[];
     content?: string;
+    resetAudit?: boolean;
   }) => {
     updateProject((prev) => {
       const nextContent = next.content !== undefined ? next.content : prev.storyDraft.content || '';
@@ -160,6 +162,9 @@ export const Module2StoryWriter: React.FC = () => {
       const nextOutline = next.outline !== undefined ? next.outline : prev.storyDraft.outline || [];
       const wordCount = nextContent.replace(/\s+/g, '').length;
       const readingTime = Math.max(1, Math.ceil(wordCount / 400));
+      const nextPublishAudit = syncPublishAuditAfterDraftChange(prev, nextTitle, nextContent, {
+        resetAudit: next.resetAudit,
+      });
 
       return {
         ...prev,
@@ -173,6 +178,7 @@ export const Module2StoryWriter: React.FC = () => {
           wordCount,
           readingTimeMinutes: readingTime,
         },
+        publishAudit: nextPublishAudit,
       };
     });
   };
@@ -358,7 +364,7 @@ export const Module2StoryWriter: React.FC = () => {
         }
 
         if (accumulated.trim()) {
-          syncDraft({ content: accumulated });
+          syncDraft({ content: accumulated, resetAudit: true });
         } else {
           setContent(previousContent);
           setWriteError('流式成稿未返回内容，请重试');
@@ -374,7 +380,7 @@ export const Module2StoryWriter: React.FC = () => {
       });
       const data = await fallbackRes.json();
       if (data.success && data.content) {
-        applyContentWithHistory(data.content);
+        applyContentWithHistory(data.content, { resetAudit: true });
       } else {
         setWriteError(data.error || '成稿生成失败，请稍后重试');
       }
@@ -542,7 +548,7 @@ export const Module2StoryWriter: React.FC = () => {
   const handleConfirmImport = () => {
     if (!importText.trim()) return;
     const trimmed = importText.trim();
-    applyContentWithHistory(trimmed);
+    applyContentWithHistory(trimmed, { resetAudit: true });
     setShowImportModal(false);
     setImportText('');
   };

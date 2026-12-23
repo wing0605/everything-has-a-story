@@ -21,6 +21,7 @@ import {
   countArticleWords,
   buildAutoDigest,
 } from '../../utils/documentParser';
+import { buildAnchoredAutoAudit, syncPublishAuditAfterDraftChange } from '../../utils/publishAuditSync';
 
 interface DocumentImportModalProps {
   isOpen: boolean;
@@ -254,16 +255,7 @@ export const DocumentImportModal: React.FC<DocumentImportModalProps> = ({
               readingTimeMinutes,
             },
             illustrations: importedIllustrations,
-            publishAudit: {
-              titles: {
-                narrative: finalTitle,
-                emotional: finalTitle,
-                suspense: finalTitle,
-              },
-              digest: finalDigest,
-              interactiveQuestion: '',
-              complianceTips: [],
-            },
+            publishAudit: buildAnchoredAutoAudit(finalTitle, finalContent, finalDigest),
             layoutSettings: {
               ...currentProject.layoutSettings,
               authorName: parsedDoc.author || currentProject.layoutSettings.authorName,
@@ -303,15 +295,17 @@ export const DocumentImportModal: React.FC<DocumentImportModalProps> = ({
               readingTimeMinutes: Math.max(1, Math.round(nextWords / 400)),
             },
             illustrations: mergedIlls,
-            publishAudit: prev.publishAudit
-              ? { ...prev.publishAudit, digest: finalDigest }
-              : {
-                  titles: { narrative: nextTitle, emotional: nextTitle, suspense: nextTitle },
-                  digest: finalDigest,
-                  interactiveQuestion: '',
-                  complianceTips: [],
-                },
-            ...(importMode === 'replace_current' ? { wechatDraft: undefined } : {}),
+            publishAudit:
+              importMode === 'replace_current'
+                ? buildAnchoredAutoAudit(nextTitle, nextContent, finalDigest)
+                : syncPublishAuditAfterDraftChange(prev, nextTitle, nextContent) ||
+                  buildAnchoredAutoAudit(nextTitle, nextContent, buildAutoDigest(nextContent, 112)),
+            ...(importMode === 'replace_current'
+              ? {
+                  adaptation: { selectedAngle: undefined, allAngles: [] },
+                  wechatDraft: undefined,
+                }
+              : {}),
           };
         });
         setActiveStep(targetStep);

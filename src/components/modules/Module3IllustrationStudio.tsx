@@ -29,6 +29,9 @@ import {
   generateAndSaveTextCover,
 } from '../../utils/textCoverGenerator';
 import { withBasePath } from '../../utils/assetUrl';
+import { CoverCropStudio } from '../common/CoverCropStudio';
+import { exportCroppedCoverImage, resolveActiveCoverCrops } from '../../utils/coverCrop';
+import { getFreshPublishAudit } from '../../utils/publishAuditSync';
 
 const STYLE_PRESETS = [
   {
@@ -84,67 +87,7 @@ function detectImageExtension(url: string): string {
   return 'png';
 }
 
-async function exportCroppedCover(
-  url: string,
-  targetW: number,
-  targetH: number,
-  filename: string,
-  focusY: CoverFocusY = 'center'
-) {
-  return new Promise<void>((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Canvas unavailable'));
-        return;
-      }
 
-      const srcRatio = img.width / img.height;
-      const dstRatio = targetW / targetH;
-      let sx = 0;
-      let sy = 0;
-      let sw = img.width;
-      let sh = img.height;
-
-      if (srcRatio > dstRatio) {
-        sw = img.height * dstRatio;
-        sx = (img.width - sw) / 2;
-      } else {
-        sh = img.width / dstRatio;
-        const maxOffsetY = Math.max(0, img.height - sh);
-        sy = focusY === 'top' ? 0 : focusY === 'bottom' ? maxOffsetY : maxOffsetY / 2;
-      }
-
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            reject(new Error('Failed to export cropped cover'));
-            return;
-          }
-          const dlUrl = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = dlUrl;
-          a.download = `${filename}_${targetW}x${targetH}.jpg`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          URL.revokeObjectURL(dlUrl);
-          resolve();
-        },
-        'image/jpeg',
-        0.92
-      );
-    };
-    img.onerror = () => reject(new Error('图片加载失败，无法裁切导出'));
-    img.src = url;
-  });
-}
 
 export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void }> = ({
   onOpenApiConfig,
@@ -195,19 +138,21 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
   }, []);
 
   const coverFocusY: CoverFocusY = currentProject.wechatDraft?.coverFocusY || 'center';
-  const focusPosClass =
-    coverFocusY === 'top'
-      ? 'object-top'
-      : coverFocusY === 'bottom'
-      ? 'object-bottom'
-      : 'object-center';
 
-  const setCoverFocusY = (focus: CoverFocusY) => {
+  const handleSaveCoverCrop = (next: {
+    picCrop235_1: string;
+    picCrop1_1: string;
+    coverFocusY: CoverFocusY;
+    coverCropSourceUrl: string;
+  }) => {
     updateProject((prev) => ({
       ...prev,
       wechatDraft: {
         ...(prev.wechatDraft || {}),
-        coverFocusY: focus,
+        coverFocusY: next.coverFocusY,
+        picCrop235_1: next.picCrop235_1,
+        picCrop1_1: next.picCrop1_1,
+        coverCropSourceUrl: next.coverCropSourceUrl,
       },
     }));
   };
@@ -217,9 +162,10 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
     setGenerateError(null);
     try {
       const targetTitle = currentProject.storyDraft.title || currentProject.title;
+      const freshAudit = getFreshPublishAudit(currentProject);
       const url = await generateAndSaveTextCover({
         title: targetTitle,
-        subtitle: activeItem?.sceneDescription || currentProject.publishAudit?.digest?.slice(0, 22) || '',
+        subtitle: activeItem?.sceneDescription || freshAudit?.digest?.slice(0, 22) || '',
         tag: modeMeta.shortLabel,
         author: currentProject.layoutSettings.authorName,
         templateId,
@@ -908,15 +854,19 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            exportCroppedCover(
+                          onClick={() => {
+                            const crops = resolveActiveCoverCrops(
+                              currentProject.wechatDraft,
+                              activeItem.generatedImageUrl
+                            );
+                            exportCroppedCoverImage(
                               activeItem.generatedImageUrl!,
                               900,
                               383,
                               `${currentProject.title}_头条封面`,
-                              coverFocusY
-                            ).catch((e) => setGenerateError(e.message))
-                          }
+                              { cropStr: crops.picCrop235_1, focusY: coverFocusY }
+                            ).catch((e) => setGenerateError(e.message));
+                          }}
                           className="px-2 py-1 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100 flex items-center gap-1 font-semibold"
                         >
                           <Crop className="w-3 h-3" />
@@ -924,15 +874,19 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            exportCroppedCover(
+                          onClick={() => {
+                            const crops = resolveActiveCoverCrops(
+                              currentProject.wechatDraft,
+                              activeItem.generatedImageUrl
+                            );
+                            exportCroppedCoverImage(
                               activeItem.generatedImageUrl!,
                               500,
                               500,
                               `${currentProject.title}_次条方图`,
-                              coverFocusY
-                            ).catch((e) => setGenerateError(e.message))
-                          }
+                              { cropStr: crops.picCrop1_1, focusY: coverFocusY }
+                            ).catch((e) => setGenerateError(e.message));
+                          }}
                           className="px-2 py-1 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:border-amber-500 flex items-center gap-1 font-medium"
                         >
                           <Crop className="w-3 h-3" />
@@ -943,54 +897,31 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                   </div>
                 )}
 
-                {/* Dual-Ratio Live Crop Preview & Focus Selector (Synced to WeChat Draft Box API) */}
-                {activeItem.type === 'cover' && activeItem.generatedImageUrl && (
-                  <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-2xs font-semibold text-stone-700 dark:text-stone-300">
-                        微信双比例实景裁切（推送草稿箱同步生效）
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {(['top', 'center', 'bottom'] as CoverFocusY[]).map((pos) => (
-                          <button
-                            key={pos}
-                            type="button"
-                            onClick={() => setCoverFocusY(pos)}
-                            className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
-                              coverFocusY === pos
-                                ? 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 border-stone-900 dark:border-stone-100'
-                                : 'bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700'
-                            }`}
-                          >
-                            {pos === 'top' ? '偏上' : pos === 'center' ? '居中' : '偏下'}
-                          </button>
-                        ))}
+                {/* Dual-Ratio Interactive Free Cropper (Synced to WeChat Draft Box API & Export) */}
+                {activeItem.type === 'cover' && activeItem.generatedImageUrl && (() => {
+                  const activeCrops = resolveActiveCoverCrops(
+                    currentProject.wechatDraft,
+                    activeItem.generatedImageUrl
+                  );
+                  return (
+                    <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-2xs font-semibold text-stone-700 dark:text-stone-300">
+                          微信双比例自由裁切（推送草稿箱与本地导出同步生效）
+                        </span>
                       </div>
+                      <CoverCropStudio
+                        imageUrl={activeItem.generatedImageUrl}
+                        title={currentProject.storyDraft.title || currentProject.title}
+                        picCrop235_1={activeCrops.picCrop235_1}
+                        picCrop1_1={activeCrops.picCrop1_1}
+                        focusY={coverFocusY}
+                        compact
+                        onChange={handleSaveCoverCrop}
+                      />
                     </div>
-                    <div className="grid grid-cols-12 gap-2.5 items-end">
-                      <div className="col-span-8 space-y-1">
-                        <div className="w-full aspect-[2.35/1] rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-200 dark:bg-stone-800">
-                          <img
-                            src={withBasePath(activeItem.generatedImageUrl)}
-                            alt="2.35:1 预览"
-                            className={`w-full h-full object-cover ${focusPosClass}`}
-                          />
-                        </div>
-                        <div className="text-[10px] text-stone-500">订阅号头条 2.35:1</div>
-                      </div>
-                      <div className="col-span-4 space-y-1">
-                        <div className="w-full aspect-square max-w-[78px] rounded-lg overflow-hidden border border-stone-200 dark:border-stone-700 bg-stone-200 dark:bg-stone-800">
-                          <img
-                            src={withBasePath(activeItem.generatedImageUrl)}
-                            alt="1:1 转发预览"
-                            className={`w-full h-full object-cover ${focusPosClass}`}
-                          />
-                        </div>
-                        <div className="text-[10px] text-stone-500">转发卡片 1:1</div>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <input
                   type="text"

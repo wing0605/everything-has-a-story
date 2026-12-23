@@ -212,25 +212,38 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
       if (data.success && Array.isArray(data.angles) && data.angles.length > 0) {
         setAngles(data.angles);
         setActiveAngleIdx(0);
-        updateProject((prev) => ({
-          ...prev,
-          styleMode: currentMode,
-          trendSource: {
-            mode,
-            category,
-            selectedTrend: mode === 'search' ? selectedTrend : undefined,
-            manualText: mode === 'manual' ? manualText : '',
-          },
-          adaptation: {
-            selectedAngle: data.angles[0],
-            allAngles: data.angles,
-          },
-          storyDraft: {
-            ...prev.storyDraft,
-            title: data.angles[0].title,
-            protagonist: data.angles[0].protagonist,
-          },
-        }));
+        updateProject((prev) => {
+          const nextTitle = data.angles[0].title;
+          const prevMaterial =
+            prev.trendSource.mode === 'manual'
+              ? (prev.trendSource.manualText || '').trim()
+              : prev.trendSource.selectedTrend?.id || '';
+          const nextMaterial =
+            mode === 'manual' ? manualText.trim() : selectedTrend?.id || '';
+          const topicChanged = prevMaterial !== nextMaterial || prev.storyDraft.title !== nextTitle;
+
+          return {
+            ...prev,
+            title: nextTitle || prev.title,
+            styleMode: currentMode,
+            trendSource: {
+              mode,
+              category,
+              selectedTrend: mode === 'search' ? selectedTrend : undefined,
+              manualText: mode === 'manual' ? manualText : '',
+            },
+            adaptation: {
+              selectedAngle: data.angles[0],
+              allAngles: data.angles,
+            },
+            storyDraft: {
+              ...prev.storyDraft,
+              title: nextTitle,
+              protagonist: data.angles[0].protagonist,
+            },
+            ...(topicChanged ? { publishAudit: undefined, wechatDraft: undefined } : {}),
+          };
+        });
       } else {
         setAdaptError(data.error || '生成方案失败，请重试');
       }
@@ -242,19 +255,24 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
   };
 
   const handleSelectAngleAndProceed = (angle: AdaptationAngle) => {
-    updateProject((prev) => ({
-      ...prev,
-      styleMode: currentMode,
-      adaptation: {
-        selectedAngle: angle,
-        allAngles: angles,
-      },
-      storyDraft: {
-        ...prev.storyDraft,
-        title: angle.title,
-        protagonist: angle.protagonist,
-      },
-    }));
+    updateProject((prev) => {
+      const titleChanged = (angle.title || '').trim() !== (prev.storyDraft.title || '').trim();
+      return {
+        ...prev,
+        title: angle.title || prev.title,
+        styleMode: currentMode,
+        adaptation: {
+          selectedAngle: angle,
+          allAngles: angles,
+        },
+        storyDraft: {
+          ...prev.storyDraft,
+          title: angle.title,
+          protagonist: angle.protagonist,
+        },
+        ...(titleChanged ? { publishAudit: undefined } : {}),
+      };
+    });
     setActiveStep(2);
   };
 
