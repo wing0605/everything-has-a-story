@@ -40,20 +40,57 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) {
   }
 }
 
-async function bootEmbeddedServer() {
-  const dataRoot = getDesktopDataRoot();
-  const bundleRoot = app.getAppPath();
-  fs.mkdirSync(dataRoot, { recursive: true });
+function compareSemverBasic(a, b) {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
 
+function resolveActiveHotUpdate(dataRoot, shellVersion) {
+  const hotRoot = path.resolve(dataRoot, '.local-data', 'hot-update');
+  const activeFile = path.join(hotRoot, 'active.json');
+  if (!fs.existsSync(activeFile)) return null;
+  try {
+    const meta = JSON.parse(fs.readFileSync(activeFile, 'utf-8'));
+    if (!meta || !meta.version || !meta.dir) return null;
+    if (compareSemverBasic(meta.version, shellVersion) <= 0) {
+      // Built-in installer version is same or newer than cached hot-update -> use built-in bundle
+      return null;
+    }
+    const targetDir = path.resolve(meta.dir);
+    if (!targetDir.startsWith(hotRoot + path.sep)) return null;
+    const distDir = path.join(targetDir, 'dist');
+    const serverPath = path.join(targetDir, 'dist-server', 'server.cjs');
+    if (fs.existsSync(path.join(distDir, 'index.html')) && fs.existsSync(serverPath)) {
+      return { version: String(meta.version), dir: targetDir, distDir, serverPath, activeFile };
+    }
+  } catch (err) {
+    console.warn('[electron] Ignoring invalid hot-update pointer:', err?.message || err);
+  }
+  return null;
+}
+
+async function startFromBundle({ dataRoot, bundleRoot, distDir, assetsDir, serverModulePath, shellVersion, hotVersion }) {
   process.env.NODE_ENV = 'production';
   process.env.APP_DESKTOP_MODE = 'electron';
   process.env.STORY_SERVER_NO_AUTOSTART = '1';
   process.env.APP_DATA_ROOT = dataRoot;
   process.env.APP_BUNDLE_ROOT = bundleRoot;
-  process.env.APP_DIST_DIR = path.join(bundleRoot, 'dist');
-  process.env.APP_ASSETS_DIR = path.join(bundleRoot, 'src', 'assets');
+  process.env.APP_DIST_DIR = distDir;
+  process.env.APP_ASSETS_DIR = assetsDir;
+  process.env.APP_SHELL_VERSION = shellVersion;
+  if (hotVersion) {
+    process.env.APP_HOT_UPDATE_VERSION = hotVersion;
+  } else {
+    delete process.env.APP_HOT_UPDATE_VERSION;
+  }
 
-  const serverModulePath = path.join(bundleRoot, 'dist-server', 'server.cjs');
   if (!fs.existsSync(serverModulePath)) {
     throw new Error(`未找到打包后的服务端文件：${serverModulePath}，请先执行 npm run build:server`);
   }
@@ -62,6 +99,41 @@ async function bootEmbeddedServer() {
   const startServer = serverBundle.startServer || (serverBundle.default && serverBundle.default.startServer);
   if (typeof startServer !== 'function') {
     throw new Error('服务端模块缺少 startServer 导出入口');
+  }
+
+  const registerRestart =
+    serverBundle.registerDesktopRestartHandler ||
+    (serverBundle.default && serverBundle.default.registerDesktopRestartHandler);
+  if (typeof registerRestart === 'function') {
+    registerRestart(() => {
+      if (serverHandle) {
+        try {
+          serverHandle.close();
+        } catch {
+          // ignore
+        }
+        serverHandle = null;
+      }
+      app.relaunch();
+      app.exit(0);
+    });
+  }
+
+  const registerQuit =
+    serverBundle.registerDesktopQuitHandler ||
+    (serverBundle.default && serverBundle.default.registerDesktopQuitHandler);
+  if (typeof registerQuit === 'function') {
+    registerQuit(() => {
+      if (serverHandle) {
+        try {
+          serverHandle.close();
+        } catch {
+          // ignore
+        }
+        serverHandle = null;
+      }
+      app.quit();
+    });
   }
 
   const started = await startServer({
@@ -74,6 +146,48 @@ async function bootEmbeddedServer() {
   serverHandle = started.server;
   boundUrl = started.url;
   return started;
+}
+
+async function bootEmbeddedServer() {
+  const dataRoot = getDesktopDataRoot();
+  const builtInBundleRoot = app.getAppPath();
+  const builtInAssetsDir = path.join(builtInBundleRoot, 'src', 'assets');
+  const shellVersion = app.getVersion() || '1.0.0';
+  fs.mkdirSync(dataRoot, { recursive: true });
+
+  // Prefer newer hot-update bundle if installed; automatically fall back to built-in bundle on any error
+  const hotUpdate = resolveActiveHotUpdate(dataRoot, shellVersion);
+  if (hotUpdate) {
+    try {
+      console.log(`[electron] Booting hot-update bundle v${hotUpdate.version}`);
+      return await startFromBundle({
+        dataRoot,
+        bundleRoot: hotUpdate.dir,
+        distDir: hotUpdate.distDir,
+        assetsDir: builtInAssetsDir,
+        serverModulePath: hotUpdate.serverPath,
+        shellVersion,
+        hotVersion: hotUpdate.version,
+      });
+    } catch (hotErr) {
+      console.error('[electron] Hot-update bundle failed to boot, rolling back to built-in version:', hotErr);
+      try {
+        fs.unlinkSync(hotUpdate.activeFile);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return startFromBundle({
+    dataRoot,
+    bundleRoot: builtInBundleRoot,
+    distDir: path.join(builtInBundleRoot, 'dist'),
+    assetsDir: builtInAssetsDir,
+    serverModulePath: path.join(builtInBundleRoot, 'dist-server', 'server.cjs'),
+    shellVersion,
+    hotVersion: '',
+  });
 }
 
 function setupAppMenu(dataRoot) {

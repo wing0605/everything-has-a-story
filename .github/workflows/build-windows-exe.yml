@@ -1,10 +1,10 @@
-name: Build Windows Executables (.exe)
+name: Build Windows Executables (.exe) & Online Update
 
 on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: '选择打包产物 (all = 绿色便携版 + Electron桌面版)'
+        description: '选择打包产物 (all = 绿色便携版 + Electron桌面版 + 在线热更新包)'
         required: true
         default: 'all'
         type: choice
@@ -12,12 +12,27 @@ on:
           - all
           - portable
           - electron
+      release_version:
+        description: '可选版本号 (如 1.1.0，留空则沿用 package.json 版本)'
+        required: false
+        default: ''
+        type: string
+      publish_release:
+        description: '同时发布到 GitHub Release（开启后客户端可直接一键在线更新）'
+        required: false
+        default: true
+        type: boolean
   push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'version.json'
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -34,6 +49,25 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
+
+      - name: Resolve release version & embed update repo metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = "$($pkg.version)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v?(\d+\.\d+\.\d+)') {
+            $ver = $Matches[1]
+          } elseif ('${{ inputs.release_version }}' -match '^v?(\d+\.\d+\.\d+)') {
+            $ver = $Matches[1]
+          }
+          if (-not $ver -or $ver -eq '0.0.0') { $ver = '1.0.0' }
+          Write-Host "Resolved build version: $ver"
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=v$ver" >> $env:GITHUB_OUTPUT
+
+          # Sync version into package.json, electron-builder configs, and version.json
+          node scripts/sync-release-version.mjs "$ver"
 
       - name: Install dependencies
         shell: pwsh
@@ -62,6 +96,12 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'electron' }}
         run: npm run build:exe:electron
 
+      - name: Build Online Hot-Update Bundle (.zip) & SHA256SUMS
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: npm run build:update-bundle
+
       - name: Upload Portable Standalone-Window .exe Artifact
         if: ${{ github.event_name == 'push' || inputs.build_target == 'all' || inputs.build_target == 'portable' }}
         uses: actions/upload-artifact@v6
@@ -82,3 +122,34 @@ jobs:
             release/electron/*.exe
             !release/electron/__uninstaller*.exe
           if-no-files-found: error
+
+      - name: Upload Online Hot-Update Bundle Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: online-hot-update-bundle
+          path: |
+            release/update/*.zip
+            release/update/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release for In-App Online Updates
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $files = @()
+          $files += Get-ChildItem -Path "release/update/*" -File | Select-Object -ExpandProperty FullName
+          if (Test-Path "release/electron") {
+            $files += Get-ChildItem -Path "release/electron/*.exe" -File | Where-Object { $_.Name -notlike "__uninstaller*" } | Select-Object -ExpandProperty FullName
+          }
+          if (Test-Path "release/portable") {
+            $files += Get-ChildItem -Path "release/portable/*.exe" -File | Select-Object -ExpandProperty FullName
+          }
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $files --clobber
+          } else {
+            gh release create $tag $files --title "万物皆可故事 $tag" --generate-notes
+          }

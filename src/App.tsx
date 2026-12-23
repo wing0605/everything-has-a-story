@@ -13,6 +13,7 @@ import { PersonaModal } from './components/layout/PersonaModal';
 import { WeChatDraftPushModal } from './components/layout/WeChatDraftPushModal';
 import { UsageStatsModal } from './components/layout/UsageStatsModal';
 import { DocumentImportModal } from './components/layout/DocumentImportModal';
+import { OnlineUpdateModal } from './components/layout/OnlineUpdateModal';
 import { Module1TrendHunter } from './components/modules/Module1TrendHunter';
 import { Module2StoryWriter } from './components/modules/Module2StoryWriter';
 import { Module3IllustrationStudio } from './components/modules/Module3IllustrationStudio';
@@ -30,6 +31,8 @@ const WorkbenchContent: React.FC = () => {
   const [isPersonaOpen, setIsPersonaOpen] = useState(false);
   const [isWeChatPushOpen, setIsWeChatPushOpen] = useState(false);
   const [isUsageOpen, setIsUsageOpen] = useState(false);
+  const [isUpdateOpen, setIsUpdateOpen] = useState(false);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(() => {
     try {
       const dismissed = localStorage.getItem('onboarding_dismissed_v1') === 'true';
@@ -70,6 +73,8 @@ const WorkbenchContent: React.FC = () => {
         onOpenAccount={() => setIsAccountOpen(true)}
         onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
         onOpenImportDoc={() => setIsImportDocOpen(true)}
+        onOpenUpdate={() => setIsUpdateOpen(true)}
+        availableUpdateVersion={availableUpdateVersion}
         onOpenOnboarding={() => setIsOnboardingOpen(true)}
         isDark={isDark}
         onToggleTheme={() => setIsDark((prev) => !prev)}
@@ -101,6 +106,8 @@ const WorkbenchContent: React.FC = () => {
             onOpenPersona={() => setIsPersonaOpen(true)}
             onOpenWeChatPush={() => setIsWeChatPushOpen(true)}
             onOpenImportDoc={() => setIsImportDocOpen(true)}
+            onOpenUpdate={() => setIsUpdateOpen(true)}
+            availableUpdateVersion={availableUpdateVersion}
           />
         </div>
 
@@ -160,6 +167,11 @@ const WorkbenchContent: React.FC = () => {
         isOpen={isUsageOpen}
         onClose={() => setIsUsageOpen(false)}
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
+      />
+      <OnlineUpdateModal
+        isOpen={isUpdateOpen}
+        onClose={() => setIsUpdateOpen(false)}
+        onUpdateFound={setAvailableUpdateVersion}
       />
       <OnboardingModal
         isOpen={isOnboardingOpen}

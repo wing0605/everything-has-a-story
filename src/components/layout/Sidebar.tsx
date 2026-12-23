@@ -16,6 +16,7 @@ import {
   Send,
   BarChart3,
   FileUp,
+  Download,
 } from 'lucide-react';
 
 export const Sidebar: React.FC<{
@@ -25,6 +26,8 @@ export const Sidebar: React.FC<{
   onOpenPersona?: () => void;
   onOpenWeChatPush?: () => void;
   onOpenImportDoc?: () => void;
+  onOpenUpdate?: () => void;
+  availableUpdateVersion?: string | null;
 }> = ({
   onOpenApiConfig,
   onOpenUsage,
@@ -32,6 +35,8 @@ export const Sidebar: React.FC<{
   onOpenPersona,
   onOpenWeChatPush,
   onOpenImportDoc,
+  onOpenUpdate,
+  availableUpdateVersion,
 }) => {
   const {
     currentProject,
@@ -45,6 +50,7 @@ export const Sidebar: React.FC<{
   } = useStory();
 
   const [pendingScheduleCount, setPendingScheduleCount] = useState(0);
+  const [appVersion, setAppVersion] = useState('1.0.0');
 
   useEffect(() => {
     let active = true;
@@ -60,7 +66,20 @@ export const Sidebar: React.FC<{
         // silent fallback
       }
     };
+    const loadVersion = async () => {
+      try {
+        const res = await fetch('/api/updater/info');
+        const text = await res.text();
+        const data = JSON.parse(text);
+        if (active && res.ok && data?.success && data.currentVersion) {
+          setAppVersion(String(data.currentVersion));
+        }
+      } catch {
+        // silent fallback
+      }
+    };
     void loadSchedules();
+    void loadVersion();
     const timer = window.setInterval(loadSchedules, 20000);
     const onRefresh = () => void loadSchedules();
     window.addEventListener('wechat-schedules-changed', onRefresh);
@@ -299,6 +318,26 @@ export const Sidebar: React.FC<{
             </div>
             <div className="text-2xs text-stone-500 font-mono truncate">
               {selectedGitHubRepo || '未绑定远端 · 点击配置'}
+            </div>
+          </button>
+        )}
+
+        {onOpenUpdate && (
+          <button
+            onClick={onOpenUpdate}
+            className="w-full px-3.5 py-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 hover:border-amber-500/60 rounded-xl text-left transition-colors space-y-1 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
+              <span className="flex items-center gap-1.5">
+                <Download className="w-3.5 h-3.5 text-amber-600" />
+                <span>软件在线更新</span>
+              </span>
+              <span className="text-amber-600 font-mono tabular-nums">
+                {availableUpdateVersion ? `新版 v${availableUpdateVersion}` : `v${appVersion}`}
+              </span>
+            </div>
+            <div className="text-2xs text-stone-500 truncate">
+              免卸载热更新 · 自动保留配置与草稿
             </div>
           </button>
         )}

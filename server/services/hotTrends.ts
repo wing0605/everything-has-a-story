@@ -15,6 +15,20 @@ interface CacheEntry {
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const hotCache = new Map<string, CacheEntry>();
 
+function sanitizeExternalHotUrl(raw: unknown, fallback: string): string {
+  const str = String(raw || '').trim();
+  if (!str) return fallback;
+  try {
+    const parsed = new URL(str);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return fallback;
+}
+
 const FALLBACK_HOT_TRENDS: HotTrendItem[] = [
   {
     id: 'fallback-1',
@@ -65,7 +79,10 @@ async function fetchBaiduHot(): Promise<HotTrendItem[]> {
       title: String(item.word || item.query).trim(),
       summary: String(item.desc || `百度实时热搜话题「${item.word || item.query}」，适合结合普通人日常视角切入创作。`).trim(),
       source: '百度热搜',
-      url: item.url || `https://www.baidu.com/s?wd=${encodeURIComponent(item.word || item.query)}`,
+      url: sanitizeExternalHotUrl(
+        item.url,
+        `https://www.baidu.com/s?wd=${encodeURIComponent(item.word || item.query)}`
+      ),
       hotScore: item.hotScore ? `${Math.round(Number(item.hotScore) / 10000)}万热度` : undefined,
     }));
 }
@@ -91,7 +108,7 @@ async function fetchToutiaoHot(): Promise<HotTrendItem[]> {
         item.LabelDesc ? `（${item.LabelDesc}）` : ''
       }，可提炼大众共鸣点或个人观察进行公众号改编。`,
       source: '头条热榜',
-      url: item.Url || 'https://www.toutiao.com/',
+      url: sanitizeExternalHotUrl(item.Url, 'https://www.toutiao.com/'),
       hotScore: item.HotValue ? `${Math.round(Number(item.HotValue) / 10000)}万热度` : undefined,
     }));
 }

@@ -52,7 +52,11 @@ import {
   buildGitAuthEnv,
   redactGitOutput,
 } from '../server/services/gitSync.js';
-import { mergeStoryListsServer } from '../server/services/localDb.js';
+import {
+  mergeStoryListsServer,
+  parseCookies,
+  saveDataUrlToLocalDisk,
+} from '../server/services/localDb.js';
 import { getModeGuidelines, formatPersonaPrompt } from '../server/prompts/styleModes.js';
 import {
   parseMarkdownBlocks,
@@ -73,6 +77,8 @@ import {
   sanitizeWeChatHtml,
   assertSafeRemoteImageUrl,
   extractWhitelistIpFromError,
+  saveWeChatCredentialsConfig,
+  clearWeChatCredentialsConfig,
 } from '../server/services/wechatApi.js';
 import {
   getWritableRootDir,
@@ -86,6 +92,17 @@ import {
   assertSafeSearchEndpoint,
   resolveSearchProvider,
 } from '../server/services/webSearch.js';
+import {
+  normalizeSemver,
+  compareSemver,
+  parseGitHubRepoSlug,
+  assertSafeUpdateDownloadUrl,
+  parseSha256Sums,
+  classifyReleaseAsset,
+  extractAndActivateHotBundle,
+  saveUpdateRepoConfig,
+  getConfiguredUpdateRepo,
+} from '../server/services/appUpdater.js';
 
 test('extractJsonFromText parses plain, fenced, and embedded JSON', () => {
   assert.deepEqual(extractJsonFromText('{"ok": true}'), { ok: true });
@@ -206,12 +223,16 @@ test('WeChat Draft Box helpers compute valid crops, sanitize HTML, block private
   assert.equal(cropNative.pic_crop_235_1, '0_0_1_1');
 
   const cleaned = sanitizeWeChatHtml(
-    '<p onclick="alert(1)">Hello</p><script>evil()</script><iframe src="x"></iframe><a href="javascript:void(0)">x</a>'
+    '<p onclick="alert(1)">Hello</p><script>evil()</script><iframe src="x"></iframe><svg onload="evil()"></svg><object data="x"></object><a href="javascript:void(0)">x</a><a href="vbscript:msgbox(1)">y</a><a href="data:text/html:base64">z</a>'
   );
   assert.ok(!cleaned.includes('<script'));
   assert.ok(!cleaned.includes('<iframe'));
+  assert.ok(!cleaned.includes('<svg'));
+  assert.ok(!cleaned.includes('<object'));
   assert.ok(!cleaned.includes('onclick='));
   assert.ok(!cleaned.includes('javascript:'));
+  assert.ok(!cleaned.includes('vbscript:'));
+  assert.ok(!cleaned.includes('data:text/html'));
 
   assert.equal(
     assertSafeRemoteImageUrl('https://cdn.example.com/photo.jpg'),
@@ -953,6 +974,174 @@ test('wechatScheduler validates inputs, persists tasks, reschedules, executes du
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('saveWeChatCredentialsConfig validates format, persists to local .env, preserves secret on partial update, and clears cleanly', async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'story-wx-cfg-'));
+  const tmpEnv = path.join(tmpDir, '.env');
+  const prevId = process.env.WECHAT_APP_ID;
+  const prevSecret = process.env.WECHAT_APP_SECRET;
+
+  try {
+    // Rejects invalid AppID characters (e.g. newline/space injection)
+    await assert.rejects(
+      () => saveWeChatCredentialsConfig({ appId: 'wx12345 bad', appSecret: 'abcdef1234567890abcdef1234567890' }, tmpEnv),
+      /AppID 格式无效/
+    );
+    // Rejects too-short AppSecret
+    await assert.rejects(
+      () => saveWeChatCredentialsConfig({ appId: 'wx1234567890abcdef', appSecret: 'short' }, tmpEnv),
+      /AppSecret 格式无效/
+    );
+
+    // Save valid credentials
+    const saved = await saveWeChatCredentialsConfig(
+      {
+        appId: 'wx1234567890abcdef',
+        appSecret: 'secret1234567890abcdef1234567890',
+      },
+      tmpEnv
+    );
+    assert.equal(saved.configured, true);
+    assert.equal(saved.maskedAppId, 'wx12****cdef');
+    assert.ok(!saved.maskedAppSecret.includes('secret1234567890'));
+    assert.equal(readLocalEnvVar('WECHAT_APP_ID', tmpEnv), 'wx1234567890abcdef');
+
+    // Updating only AppID keeps existing saved AppSecret intact
+    const updated = await saveWeChatCredentialsConfig({ appId: 'wx9999888877776666' }, tmpEnv);
+    assert.equal(updated.configured, true);
+    assert.equal(updated.maskedAppId, 'wx99****6666');
+    assert.equal(readLocalEnvVar('WECHAT_APP_SECRET', tmpEnv), 'secret1234567890abcdef1234567890');
+
+    // Clear removes both keys from .env and process.env
+    await clearWeChatCredentialsConfig(tmpEnv);
+    assert.equal(readLocalEnvVar('WECHAT_APP_ID', tmpEnv), '');
+    assert.equal(readLocalEnvVar('WECHAT_APP_SECRET', tmpEnv), '');
+  } finally {
+    if (prevId === undefined) delete process.env.WECHAT_APP_ID;
+    else process.env.WECHAT_APP_ID = prevId;
+    if (prevSecret === undefined) delete process.env.WECHAT_APP_SECRET;
+    else process.env.WECHAT_APP_SECRET = prevSecret;
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('appUpdater validates semver, GitHub repo slugs, HTTPS download allowlist, checksums, hot-bundle Zip-Slip defense, and repo config', async () => {
+  // 1. Semver comparison & normalization
+  assert.equal(normalizeSemver('v1.2.3-beta.1'), '1.2.3');
+  assert.equal(normalizeSemver('2.1'), '2.1.0');
+  assert.equal(compareSemver('1.1.0', '1.0.0'), 1);
+  assert.equal(compareSemver('v1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemver('1.0.9', '1.0.10'), -1);
+
+  // 2. GitHub repo slug parsing
+  assert.equal(parseGitHubRepoSlug('alice/everything-has-a-story'), 'alice/everything-has-a-story');
+  assert.equal(parseGitHubRepoSlug('https://github.com/alice/story-app.git'), 'alice/story-app');
+  assert.equal(parseGitHubRepoSlug('git@github.com:alice/story-app.git'), 'alice/story-app');
+  assert.equal(parseGitHubRepoSlug('not-a-repo'), null);
+  assert.equal(parseGitHubRepoSlug('alice/repo/extra/path'), null);
+  assert.equal(parseGitHubRepoSlug('https://evil.example.com/alice/repo'), null);
+
+  // 3. Strict HTTPS + GitHub official host allowlist
+  assert.equal(
+    assertSafeUpdateDownloadUrl('https://github.com/alice/repo/releases/download/v1.1.0/update.zip'),
+    'https://github.com/alice/repo/releases/download/v1.1.0/update.zip'
+  );
+  assert.equal(
+    assertSafeUpdateDownloadUrl('https://objects.githubusercontent.com/github-production-release-asset/123'),
+    'https://objects.githubusercontent.com/github-production-release-asset/123'
+  );
+  assert.throws(() => assertSafeUpdateDownloadUrl('http://github.com/alice/repo/a.zip'), /HTTPS/);
+  assert.throws(() => assertSafeUpdateDownloadUrl('https://evil.example.com/update.zip'), /非 GitHub/);
+  assert.throws(() => assertSafeUpdateDownloadUrl('http://127.0.0.1:8080/update.zip'), /HTTPS/);
+
+  // 4. SHA256SUMS parsing & release asset classification
+  const sums = parseSha256Sums(
+    'a'.repeat(64) + '  everything-has-a-story-update-1.2.0.zip\n' +
+    'b'.repeat(64) + ' *release/StoryApp-Setup-1.2.0.exe\n'
+  );
+  assert.equal(sums['everything-has-a-story-update-1.2.0.zip'], 'a'.repeat(64));
+  assert.equal(sums['StoryApp-Setup-1.2.0.exe'], 'b'.repeat(64));
+
+  assert.equal(classifyReleaseAsset('everything-has-a-story-update-1.2.0.zip'), 'hot_bundle');
+  assert.equal(classifyReleaseAsset('万物皆可故事-Setup-1.2.0.exe'), 'installer');
+  assert.equal(classifyReleaseAsset('万物皆可故事-Portable-1.2.0.exe'), 'portable');
+  assert.equal(classifyReleaseAsset('SHA256SUMS.txt'), 'checksum');
+  assert.equal(classifyReleaseAsset('README.md'), 'other');
+
+  // 5. Safe hot-bundle extraction + Zip-Slip / unauthorized path defense
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'story-updater-test-'));
+  const hotRoot = path.join(tmpDir, 'hot-update');
+  const tmpEnv = path.join(tmpDir, '.env');
+  const prevRepoEnv = process.env.UPDATE_GITHUB_REPO;
+
+  try {
+    const validZip = new JSZip();
+    validZip.file('dist/index.html', '<!doctype html><html><body>v1.2.0</body></html>');
+    validZip.file('dist/assets/app.js', 'console.log("ok");');
+    validZip.file('dist-server/server.cjs', 'module.exports = {};');
+    validZip.file('version.json', JSON.stringify({ version: '1.2.0', repo: 'demo-user/my-story-app' }));
+    const validBuf = await validZip.generateAsync({ type: 'nodebuffer' });
+
+    const extracted = await extractAndActivateHotBundle(validBuf, 'v1.2.0', hotRoot);
+    assert.equal(extracted.version, '1.2.0');
+    assert.equal(extracted.fileCount, 4);
+    assert.ok(fs.existsSync(path.join(hotRoot, 'versions', '1.2.0', 'dist', 'index.html')));
+    const installedMeta = JSON.parse(
+      await fs.promises.readFile(path.join(hotRoot, 'versions', '1.2.0', 'version.json'), 'utf-8')
+    );
+    assert.equal(installedMeta.repo, 'demo-user/my-story-app');
+
+    // Malformed percent-encoded cookie should never throw URIError
+    const parsedCookies = parseCookies('bad=%E0%A4%A; good=hello%20world');
+    assert.equal(parsedCookies.bad, '%E0%A4%A');
+    assert.equal(parsedCookies.good, 'hello world');
+
+    // SVG data URL must be rejected from local image upload
+    await assert.rejects(
+      () => saveDataUrlToLocalDisk('data:image/svg+xml;base64,PHN2Zy8+'),
+      /仅支持 PNG、JPG、WEBP 或 GIF/
+    );
+
+    const activeJson = JSON.parse(await fs.promises.readFile(path.join(hotRoot, 'active.json'), 'utf-8'));
+    assert.equal(activeJson.version, '1.2.0');
+
+    // Zip-Slip path traversal must be rejected
+    const slipZip = new JSZip();
+    slipZip.file('dist/index.html', '<html></html>');
+    slipZip.file('dist-server/server.cjs', '');
+    slipZip.file('dist/../../evil.txt', 'pwned');
+    const slipBuf = await slipZip.generateAsync({ type: 'nodebuffer' });
+    await assert.rejects(() => extractAndActivateHotBundle(slipBuf, '1.2.1', hotRoot), /未授权路径|路径穿越/);
+
+    // Unauthorized file outside dist/ & dist-server/server.cjs must be rejected
+    const badPathZip = new JSZip();
+    badPathZip.file('dist/index.html', '<html></html>');
+    badPathZip.file('dist-server/server.cjs', '');
+    badPathZip.file('evil.exe', 'MZ...');
+    const badPathBuf = await badPathZip.generateAsync({ type: 'nodebuffer' });
+    await assert.rejects(() => extractAndActivateHotBundle(badPathBuf, '1.2.2', hotRoot), /未授权路径/);
+
+    // Incomplete bundle missing dist-server/server.cjs must be rejected
+    const incompleteZip = new JSZip();
+    incompleteZip.file('dist/index.html', '<html></html>');
+    const incompleteBuf = await incompleteZip.generateAsync({ type: 'nodebuffer' });
+    await assert.rejects(() => extractAndActivateHotBundle(incompleteBuf, '1.2.3', hotRoot), /不完整/);
+
+    // 6. Repo config save/read/clear in isolated .env
+    const savedSlug = await saveUpdateRepoConfig('https://github.com/demo-user/my-story-app.git', tmpEnv);
+    assert.equal(savedSlug, 'demo-user/my-story-app');
+    assert.equal(getConfiguredUpdateRepo(tmpEnv), 'demo-user/my-story-app');
+
+    await assert.rejects(() => saveUpdateRepoConfig('invalid repo!!', tmpEnv), /仓库格式无效/);
+    await saveUpdateRepoConfig('', tmpEnv);
+    assert.equal(readLocalEnvVar('UPDATE_GITHUB_REPO', tmpEnv), '');
+  } finally {
+    if (prevRepoEnv === undefined) delete process.env.UPDATE_GITHUB_REPO;
+    else process.env.UPDATE_GITHUB_REPO = prevRepoEnv;
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

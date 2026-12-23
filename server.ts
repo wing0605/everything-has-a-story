@@ -58,6 +58,13 @@ import { registerGitSyncRoutes } from './server/services/gitSync.js';
 import { registerWeChatRoutes } from './server/services/wechatApi.js';
 import { registerWeChatScheduleRoutes, startWeChatScheduler } from './server/services/wechatScheduler.js';
 import {
+  registerUpdaterRoutes,
+  registerDesktopRestartHandler,
+  registerDesktopQuitHandler,
+} from './server/services/appUpdater.js';
+
+export { registerDesktopRestartHandler, registerDesktopQuitHandler };
+import {
   getDistDir,
   getEnvFilePath,
   getLocalDataDir,
@@ -424,6 +431,7 @@ app.post('/api/search-trends', async (req: Request, res: Response) => {
         success: true,
         mode: 'direct-web-search',
         searchProviderLabel: searchRes?.providerLabel,
+        warning: searchRes?.warning,
         trends: directItems,
         sources: directItems.flatMap((t) => t.sources || []),
       });
@@ -479,6 +487,7 @@ app.post('/api/search-trends', async (req: Request, res: Response) => {
         success: true,
         mode: 'search-plus-ai',
         searchProviderLabel: searchRes?.providerLabel,
+        warning: searchRes?.warning,
         trends: enriched,
         sources: webSources,
       });
@@ -490,6 +499,7 @@ app.post('/api/search-trends', async (req: Request, res: Response) => {
         success: true,
         mode: 'direct-web-search',
         searchProviderLabel: searchRes?.providerLabel,
+        warning: searchRes?.warning,
         trends: directItems,
         sources: webSources,
       });
@@ -1366,10 +1376,11 @@ app.delete('/api/local/stories/:storyId', async (req: Request, res: Response) =>
   }
 });
 
-// Register Git CLI Sync & WeChat Official Account Draft Box (+ Scheduler) routes
+// Register Git CLI Sync, WeChat Official Account Draft Box (+ Scheduler), and Online Updater routes
 registerGitSyncRoutes(app);
 registerWeChatRoutes(app);
 registerWeChatScheduleRoutes(app);
+registerUpdaterRoutes(app);
 
 // -------------------------------------------------------------
 // Dev, Production, Portable .exe & Electron Server Startup

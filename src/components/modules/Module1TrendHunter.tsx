@@ -93,6 +93,7 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
     setCategory(nextMeta.categories[0]?.id || 'social');
     setTrends(nextSamples);
     setSelectedTrend(nextSamples[0]);
+    setLastSearchSource(null);
     setSearchError(null);
     setAdaptError(null);
   };
@@ -125,6 +126,16 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
         }));
         setTrends(mapped);
         setSelectedTrend(mapped[0]);
+        if (data.isFallback) {
+          setLastSearchSource('兜底精选话题（实时热榜接口暂不可达）');
+          setSearchError('实时热榜接口当前不可达，已展示兜底精选话题，可稍后重试或使用「全网检索」。');
+        } else {
+          setLastSearchSource(
+            data.source === 'toutiao'
+              ? '今日头条实时热榜（实时抓取 · 0 AI 消耗）'
+              : '百度实时热搜榜（实时抓取 · 0 AI 消耗）'
+          );
+        }
       } else {
         setSearchError(data.error || '暂时无法拉取今日热榜');
       }
@@ -159,6 +170,9 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
             ? `${data.searchProviderLabel}${data.mode === 'direct-web-search' ? '（免 AI 消耗直出）' : ' + AI 提炼'}`
             : null
         );
+        if (data.warning) {
+          setSearchError(String(data.warning));
+        }
       } else {
         setSearchError(data.error || '未检索到更多相关热点，已保留当前精选列表');
       }
@@ -408,11 +422,17 @@ export const Module1TrendHunter: React.FC<{ onOpenApiConfig?: () => void }> = ({
                   </button>
                 </div>
 
-                {lastSearchSource && (
-                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                    当前素材来源：{lastSearchSource}
-                  </div>
-                )}
+                <div
+                  className={`text-[11px] ${
+                    lastSearchSource
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  {lastSearchSource
+                    ? `当前素材来源：${lastSearchSource}`
+                    : '当前为内置参考选题示例，点击「百度热搜 / 头条热榜 / 全网检索」可实时抓取全网最新素材'}
+                </div>
               </div>
 
               {searchError && (

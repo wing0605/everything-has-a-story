@@ -46,8 +46,12 @@ export function parseCookies(cookieHeader?: string): Record<string, string> {
     const idx = part.indexOf('=');
     if (idx > -1) {
       const k = part.slice(0, idx).trim();
-      const v = decodeURIComponent(part.slice(idx + 1).trim());
-      cookies[k] = v;
+      const rawVal = part.slice(idx + 1).trim();
+      try {
+        cookies[k] = decodeURIComponent(rawVal);
+      } catch {
+        cookies[k] = rawVal;
+      }
     }
   });
   return cookies;
@@ -259,9 +263,9 @@ export function mergeStoryListsServer(existingList: any[], incomingList: any[]):
  * so neither localStorage nor workbench-db.json bloats with megabytes of Base64 strings.
  */
 export async function saveDataUrlToLocalDisk(dataUrl: string, prefix = 'img'): Promise<string> {
-  const match = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+  const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([a-zA-Z0-9+/=\s]+)$/i.exec(dataUrl);
   if (!match) {
-    return dataUrl;
+    throw new Error('仅支持 PNG、JPG、WEBP 或 GIF 格式的图片上传');
   }
   const rawSubtype = match[1].toLowerCase();
   const extMap: Record<string, string> = {
@@ -271,8 +275,11 @@ export async function saveDataUrlToLocalDisk(dataUrl: string, prefix = 'img'): P
     webp: 'webp',
     gif: 'gif',
   };
-  const ext = extMap[rawSubtype] || 'png';
+  const ext = extMap[rawSubtype];
   const buf = Buffer.from(match[2], 'base64');
+  if (buf.byteLength === 0 || buf.byteLength > 12 * 1024 * 1024) {
+    throw new Error('上传图片大小无效或超过 12MB 限制');
+  }
   const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'img';
   const filename = `${safePrefix}_${hash}.${ext}`;

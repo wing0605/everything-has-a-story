@@ -20,6 +20,9 @@ import {
   Calendar,
   Trash2,
   Play,
+  Eye,
+  EyeOff,
+  KeyRound,
 } from 'lucide-react';
 import { useStory } from '../../context/StoryContext';
 import { CoverFocusY } from '../../types/story';
@@ -40,6 +43,7 @@ interface WeChatServerStatus {
   hasAppId: boolean;
   hasAppSecret: boolean;
   maskedAppId: string;
+  maskedAppSecret?: string;
 }
 
 interface RemoteWeChatDraftItem {
@@ -153,6 +157,15 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     whitelistIp?: string;
   } | null>(null);
 
+  // In-page WeChat AppID / AppSecret configuration form
+  const [showConfigForm, setShowConfigForm] = useState(false);
+  const [appIdInput, setAppIdInput] = useState('');
+  const [appSecretInput, setAppSecretInput] = useState('');
+  const [showSecretText, setShowSecretText] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configError, setConfigError] = useState('');
+  const [confirmClearConfig, setConfirmClearConfig] = useState(false);
+
   // Remote drafts list
   const [remoteDrafts, setRemoteDrafts] = useState<RemoteWeChatDraftItem[]>([]);
   const [remoteTotal, setRemoteTotal] = useState(0);
@@ -234,17 +247,23 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     setLoadingStatus(true);
     try {
       const res = await fetch('/api/wechat/status');
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data) {
-        setServerStatus({
+        const nextStatus: WeChatServerStatus = {
           configured: Boolean(data.configured),
           hasAppId: Boolean(data.hasAppId),
           hasAppSecret: Boolean(data.hasAppSecret),
           maskedAppId: data.maskedAppId || '',
-        });
+          maskedAppSecret: data.maskedAppSecret || '',
+        };
+        setServerStatus(nextStatus);
+        if (!nextStatus.configured) {
+          setShowConfigForm(true);
+        }
       }
     } catch {
       setServerStatus({ configured: false, hasAppId: false, hasAppSecret: false, maskedAppId: '' });
+      setShowConfigForm(true);
     } finally {
       setLoadingStatus(false);
     }
@@ -252,9 +271,97 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setConfigError('');
+      setConfirmClearConfig(false);
+      setAppSecretInput('');
+      setShowSecretText(false);
       fetchServerStatus();
     }
   }, [isOpen, fetchServerStatus]);
+
+  const handleSaveWeChatConfig = async (andTest: boolean) => {
+    setConfigError('');
+    setConnFeedback(null);
+    const trimmedId = appIdInput.trim();
+    const trimmedSecret = appSecretInput.trim();
+
+    if (!trimmedId && !serverStatus?.hasAppId) {
+      setConfigError('请填写公众号 AppID（开发者 ID）');
+      return;
+    }
+    if (!trimmedSecret && !serverStatus?.hasAppSecret) {
+      setConfigError('请填写公众号 AppSecret（开发者密码）');
+      return;
+    }
+
+    setSavingConfig(true);
+    try {
+      const res = await fetch('/api/wechat/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appId: trimmedId || undefined,
+          appSecret: trimmedSecret || undefined,
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setConfigError(data?.error || '保存公众号凭证失败');
+        return;
+      }
+
+      setServerStatus({
+        configured: Boolean(data.configured),
+        hasAppId: Boolean(data.hasAppId),
+        hasAppSecret: Boolean(data.hasAppSecret),
+        maskedAppId: data.maskedAppId || '',
+        maskedAppSecret: data.maskedAppSecret || '',
+      });
+      // Immediately clear plaintext secret from UI state after server persists to local .env
+      setAppSecretInput('');
+      setShowSecretText(false);
+      setShowConfigForm(false);
+
+      if (andTest) {
+        await handleTestConnection();
+      } else {
+        setConnFeedback({
+          ok: true,
+          message: '公众号凭证已保存至本地 .env 并立即生效，可点击「测试连接与 IP 白名单」验证接口权限。',
+        });
+      }
+    } catch (err: any) {
+      setConfigError(err?.message || '无法连接到本地服务端，请确认程序正常运行。');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleClearWeChatConfig = async () => {
+    setConfigError('');
+    setConnFeedback(null);
+    try {
+      const res = await fetch('/api/wechat/config', { method: 'DELETE' });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.success) {
+        setConfigError(data?.error || '清除配置失败');
+        return;
+      }
+      setServerStatus({
+        configured: false,
+        hasAppId: false,
+        hasAppSecret: false,
+        maskedAppId: '',
+        maskedAppSecret: '',
+      });
+      setAppIdInput('');
+      setAppSecretInput('');
+      setConfirmClearConfig(false);
+      setShowConfigForm(true);
+    } catch (err: any) {
+      setConfigError(err?.message || '清除配置失败');
+    }
+  };
 
   const handleTestConnection = async () => {
     setTestingConn(true);
@@ -821,15 +928,18 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={fetchServerStatus}
-                  disabled={loadingStatus}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors whitespace-nowrap"
+                  onClick={() => {
+                    setConfigError('');
+                    setConfirmClearConfig(false);
+                    setShowConfigForm((prev) => !prev);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300 hover:border-amber-500/60 hover:text-amber-700 dark:hover:text-amber-400 transition-colors whitespace-nowrap"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
-                  刷新状态
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {showConfigForm ? '收起配置' : serverStatus?.configured ? '修改凭证' : '填写凭证'}
                 </button>
                 <button
                   type="button"
@@ -847,25 +957,116 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
               </div>
             </div>
 
-            {!serverStatus?.configured && (
-              <div className="rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-3.5 space-y-2.5">
-                <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
-                  出于凭证安全原则，公众号密钥仅由本地服务端读取，不会在浏览器中明文保存。请在项目根目录的{' '}
-                  <code className="font-mono text-stone-800 dark:text-stone-200">.env</code> 文件中添加以下两行，保存后直接点击上方「刷新状态」即可生效（无需重启服务）：
-                </p>
-                <div className="flex items-center justify-between gap-2 bg-stone-900 text-stone-100 rounded-lg px-3 py-2 font-mono text-xs">
-                  <pre className="whitespace-pre-wrap break-all">{ENV_SNIPPET}</pre>
-                  <button
-                    type="button"
-                    onClick={() => copyText(ENV_SNIPPET, 'env')}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-stone-800 hover:bg-stone-700 text-stone-200 shrink-0"
-                  >
-                    {copiedKey === 'env' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedKey === 'env' ? '已复制' : '复制'}
-                  </button>
+            {showConfigForm && (
+              <div className="rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
+                      公众号 AppID（开发者 ID）
+                    </label>
+                    <input
+                      type="text"
+                      value={appIdInput}
+                      onChange={(e) => setAppIdInput(e.target.value)}
+                      autoComplete="off"
+                      placeholder={
+                        serverStatus?.maskedAppId
+                          ? `当前：${serverStatus.maskedAppId}（留空保持不变）`
+                          : '例如：wx1234567890abcdef'
+                      }
+                      className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-950 px-3 py-2 text-xs font-mono text-stone-900 dark:text-stone-100 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
+                      公众号 AppSecret（开发者密码）
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showSecretText ? 'text' : 'password'}
+                        value={appSecretInput}
+                        onChange={(e) => setAppSecretInput(e.target.value)}
+                        autoComplete="new-password"
+                        placeholder={
+                          serverStatus?.hasAppSecret
+                            ? `已保存 (${serverStatus.maskedAppSecret || '••••'})，留空保持不变`
+                            : '粘贴 32 位开发者密码 AppSecret'
+                        }
+                        className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/50 dark:bg-stone-950 pl-3 pr-9 py-2 text-xs font-mono text-stone-900 dark:text-stone-100 focus:outline-none focus:border-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSecretText((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+                        aria-label={showSecretText ? '隐藏密码' : '显示密码'}
+                      >
+                        {showSecretText ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                  获取位置：微信公众平台 → 设置与开发 → 基本配置（开发者 ID / 开发者密码），并将当前出口 IP 加入 IP 白名单。个人未认证订阅号如无接口权限，可直接使用第 5 步的「一键复制富文本粘贴」流程。
+
+                {configError && (
+                  <div className="text-xs text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{configError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveWeChatConfig(true)}
+                      disabled={savingConfig || testingConn}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 transition-colors whitespace-nowrap"
+                    >
+                      {savingConfig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      保存并测试连接
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveWeChatConfig(false)}
+                      disabled={savingConfig || testingConn}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 transition-colors whitespace-nowrap"
+                    >
+                      仅保存配置
+                    </button>
+                  </div>
+
+                  {serverStatus?.configured && (
+                    confirmClearConfig ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleClearWeChatConfig()}
+                          className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white whitespace-nowrap"
+                        >
+                          确认清除本地凭证
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearConfig(false)}
+                          className="text-xs text-stone-500 hover:text-stone-700 dark:hover:text-stone-300"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearConfig(true)}
+                        className="text-xs text-stone-400 hover:text-rose-600 transition-colors"
+                      >
+                        清除已保存凭证
+                      </button>
+                    )
+                  )}
+                </div>
+
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed">
+                  填写后将直接写入本软件同目录下的本地 <code className="font-mono">.env</code> 文件并立即生效（无需重启），不会存入浏览器缓存。获取位置：微信公众平台 → 设置与开发 → 基本配置；若提示 40164，点击「测试连接」后一键复制出口 IP 填入公众号白名单即可。
                 </p>
               </div>
             )}

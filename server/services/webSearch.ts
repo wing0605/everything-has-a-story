@@ -354,6 +354,34 @@ async function searchSerper(query: string, apiKey: string, limit = 6): Promise<W
     .filter((it: WebSearchResultItem) => it.title && it.url);
 }
 
+async function fetchSafeSearchWithRedirects(
+  initialUrl: string,
+  init: RequestInit,
+  maxRedirects = 3
+): Promise<globalThis.Response> {
+  let currentUrl = assertSafeSearchEndpoint(initialUrl);
+  const initialOrigin = new URL(currentUrl).origin;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const hopHeaders = new Headers(init.headers || {});
+    if (new URL(currentUrl).origin !== initialOrigin) {
+      hopHeaders.delete('authorization');
+    }
+    const res = await fetch(currentUrl, {
+      ...init,
+      headers: hopHeaders,
+      redirect: 'manual',
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error('搜索接口重定向缺少目标地址');
+      currentUrl = assertSafeSearchEndpoint(new URL(loc, currentUrl).toString());
+      continue;
+    }
+    return res;
+  }
+  throw new Error('搜索接口重定向次数过多');
+}
+
 async function searchSearXNG(
   query: string,
   rawEndpoint: string,
@@ -364,7 +392,7 @@ async function searchSearXNG(
     ? `${baseUrl}?q=${encodeURIComponent(query)}&format=json&language=zh-CN`
     : `${baseUrl}/search?q=${encodeURIComponent(query)}&format=json&language=zh-CN`;
 
-  const res = await fetch(searchUrl, {
+  const res = await fetchSafeSearchWithRedirects(searchUrl, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(10000),
   });
@@ -396,7 +424,7 @@ async function searchCustomWebhook(
   if (apiKey) {
     headers['Authorization'] = `Bearer ${apiKey}`;
   }
-  const res = await fetch(safeEndpoint, {
+  const res = await fetchSafeSearchWithRedirects(safeEndpoint, {
     method: 'POST',
     headers,
     body: JSON.stringify({ query, limit }),
@@ -507,7 +535,11 @@ export async function runWebSearch(
         source: h.source,
       });
     }
-    warnings.push('已自动回退至国内实时热榜话题');
+    warnings.push(
+      hot.isFallback
+        ? '全网资讯与实时热榜暂不可达，已回退至内置精选话题'
+        : '全网资讯检索暂不可达，已自动回退至国内实时热榜话题'
+    );
   }
 
   return {
@@ -515,7 +547,7 @@ export async function runWebSearch(
     providerLabel,
     query: cleanQuery,
     items: collected.slice(0, limit),
-    warning: warnings.length > 0 && collected.length === 0 ? warnings.join('；') : undefined,
+    warning: warnings.length > 0 ? warnings.join('；') : undefined,
   };
 }
 

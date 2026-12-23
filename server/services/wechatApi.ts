@@ -1,9 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import dotenv from 'dotenv';
 import type { Express, Request, Response } from 'express';
 import { LOCAL_IMAGES_DIR } from './localDb.js';
 import { getEnvFilePath, getBundledAssetsDir } from './runtimePaths.js';
+import { upsertLocalEnvVars, readLocalEnvVar, maskSecretValue } from './envFile.js';
 
 interface CachedToken {
   token: string;
@@ -85,8 +85,13 @@ export function sanitizeWeChatHtml(rawHtml: string): string {
   return (rawHtml || '')
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
+    .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, '')
+    .replace(/<(?:embed|meta|link|base|form)\b[^>]*>/gi, '')
+    .replace(/<\/form>/gi, '')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/javascript:/gi, '');
+    .replace(/(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi, '');
 }
 
 export function assertSafeRemoteImageUrl(rawUrl: string): string {
@@ -126,23 +131,14 @@ export function extractWhitelistIpFromError(message: string): string | null {
   return match ? match[1] : null;
 }
 
-function loadWeChatCredentialsFromServerEnv(): { appId: string; appSecret: string } {
-  // Reload local .env if it exists so self-hosted / desktop users can edit .env without restarting
-  const envPath = getEnvFilePath();
-  let fileAppId = '';
-  let fileAppSecret = '';
-  try {
-    if (fs.existsSync(envPath)) {
-      const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf-8'));
-      fileAppId = (parsed.WECHAT_APP_ID || '').trim();
-      fileAppSecret = (parsed.WECHAT_APP_SECRET || '').trim();
-    }
-  } catch {
-    // Ignore read errors and fall back to process.env
-  }
+const WECHAT_APP_ID_REGEX = /^[a-zA-Z0-9_-]{6,64}$/;
+const WECHAT_APP_SECRET_REGEX = /^[a-zA-Z0-9_-]{16,128}$/;
 
-  const appId = (fileAppId || process.env.WECHAT_APP_ID || '').trim();
-  const appSecret = (fileAppSecret || process.env.WECHAT_APP_SECRET || '').trim();
+function loadWeChatCredentialsFromServerEnv(
+  envFilePath: string = getEnvFilePath()
+): { appId: string; appSecret: string } {
+  const appId = readLocalEnvVar('WECHAT_APP_ID', envFilePath);
+  const appSecret = readLocalEnvVar('WECHAT_APP_SECRET', envFilePath);
   return { appId, appSecret };
 }
 
@@ -150,6 +146,65 @@ function maskAppId(appId: string): string {
   if (!appId) return '';
   if (appId.length <= 8) return `${appId.slice(0, 2)}****`;
   return `${appId.slice(0, 4)}****${appId.slice(-4)}`;
+}
+
+export async function saveWeChatCredentialsConfig(
+  input: { appId?: string; appSecret?: string },
+  envFilePath: string = getEnvFilePath()
+): Promise<{
+  configured: boolean;
+  hasAppId: boolean;
+  hasAppSecret: boolean;
+  maskedAppId: string;
+  maskedAppSecret: string;
+}> {
+  const existing = loadWeChatCredentialsFromServerEnv(envFilePath);
+  const nextAppId = (input.appId !== undefined ? String(input.appId) : existing.appId).trim();
+  const rawSecretInput = input.appSecret !== undefined ? String(input.appSecret).trim() : '';
+  const nextAppSecret = rawSecretInput || existing.appSecret;
+
+  if (!nextAppId) {
+    throw new Error('请填写公众号 AppID（开发者 ID，通常以 wx 开头）');
+  }
+  if (!WECHAT_APP_ID_REGEX.test(nextAppId)) {
+    throw new Error('AppID 格式无效，只能包含字母、数字、下划线或短横线（6-64 位）');
+  }
+  if (!nextAppSecret) {
+    throw new Error('请填写公众号 AppSecret（开发者密码）');
+  }
+  if (rawSecretInput && !WECHAT_APP_SECRET_REGEX.test(rawSecretInput)) {
+    throw new Error('AppSecret 格式无效，应为 16-128 位字母或数字，请检查是否误复制了多余空格');
+  }
+
+  await upsertLocalEnvVars(
+    {
+      WECHAT_APP_ID: nextAppId,
+      WECHAT_APP_SECRET: nextAppSecret,
+    },
+    envFilePath
+  );
+  tokenCache.clear();
+
+  return {
+    configured: Boolean(nextAppId && nextAppSecret),
+    hasAppId: Boolean(nextAppId),
+    hasAppSecret: Boolean(nextAppSecret),
+    maskedAppId: maskAppId(nextAppId),
+    maskedAppSecret: maskSecretValue(nextAppSecret),
+  };
+}
+
+export async function clearWeChatCredentialsConfig(
+  envFilePath: string = getEnvFilePath()
+): Promise<void> {
+  await upsertLocalEnvVars(
+    {
+      WECHAT_APP_ID: null,
+      WECHAT_APP_SECRET: null,
+    },
+    envFilePath
+  );
+  tokenCache.clear();
 }
 
 function formatWeChatApiError(
@@ -231,8 +286,8 @@ async function resolveImageToBuffer(
 ): Promise<{ buffer: Buffer; mime: string; filename: string } | null> {
   if (!src) return null;
 
-  // 1. data:image/*;base64,...
-  const dataMatch = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/.exec(src);
+  // 1. data:image/*;base64,... (strict raster allowlist — blocks svg+xml)
+  const dataMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/i.exec(src);
   if (dataMatch) {
     const rawExt = dataMatch[1].toLowerCase();
     const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
@@ -242,7 +297,7 @@ async function resolveImageToBuffer(
     }
     return {
       buffer,
-      mime: `image/${rawExt}`,
+      mime: `image/${rawExt === 'jpg' ? 'jpeg' : rawExt}`,
       filename: `wechat_img.${ext}`,
     };
   }
@@ -272,23 +327,36 @@ async function resolveImageToBuffer(
     }
   }
 
-  // 4. Remote HTTP(S) image (SSRF-hardened)
+  // 4. Remote HTTP(S) image (SSRF-hardened across every redirect hop)
   if (/^https?:\/\//i.test(src)) {
-    const safeUrl = assertSafeRemoteImageUrl(src);
+    let currentUrl = assertSafeRemoteImageUrl(src);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const res = await fetch(safeUrl, { signal: controller.signal });
-      if (!res.ok) return null;
-      const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-      if (!mime.startsWith('image/')) {
-        throw new Error('远程图片地址返回的不是有效的图片格式');
+      let res: globalThis.Response | null = null;
+      for (let hop = 0; hop <= 3; hop++) {
+        res = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: 'manual',
+        });
+        if (res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get('location');
+          if (!loc) return null;
+          currentUrl = assertSafeRemoteImageUrl(new URL(loc, currentUrl).toString());
+          continue;
+        }
+        break;
+      }
+      if (!res || !res.ok) return null;
+      const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      if (!/^image\/(png|jpeg|jpg|webp|gif)$/.test(mime)) {
+        throw new Error('远程图片地址返回的不是受支持的位图格式（仅支持 PNG/JPG/WEBP/GIF）');
       }
       const arrayBuf = await res.arrayBuffer();
       if (arrayBuf.byteLength > 10 * 1024 * 1024) {
         throw new Error('远程图片体积超过 10MB 限制');
       }
-      const ext = mime.includes('png') ? 'png' : 'jpg';
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : mime.includes('gif') ? 'gif' : 'jpg';
       return { buffer: Buffer.from(arrayBuf), mime, filename: `remote.${ext}` };
     } finally {
       clearTimeout(timer);
@@ -353,16 +421,58 @@ async function uploadWeChatInlineImage(
 }
 
 export function registerWeChatRoutes(app: Express) {
-  // 1. Live configuration status (never returns AppSecret)
+  // 1. Live configuration status (never returns raw AppSecret)
   app.get('/api/wechat/status', (_req: Request, res: Response) => {
     const { appId, appSecret } = loadWeChatCredentialsFromServerEnv();
     res.json({
       success: true,
       configured: Boolean(appId && appSecret),
       maskedAppId: maskAppId(appId),
+      maskedAppSecret: maskSecretValue(appSecret),
       hasAppId: Boolean(appId),
       hasAppSecret: Boolean(appSecret),
     });
+  });
+
+  // 1.5 Save / Update WeChat credentials into local .env (takes effect immediately, never echoes raw secret)
+  app.post('/api/wechat/config', async (req: Request, res: Response) => {
+    const { appId, appSecret } = (req.body || {}) as {
+      appId?: string;
+      appSecret?: string;
+    };
+    try {
+      const status = await saveWeChatCredentialsConfig({ appId, appSecret });
+      return res.json({
+        success: true,
+        ...status,
+        message: '公众号凭证已保存至本地配置文件并立即生效。',
+      });
+    } catch (err: any) {
+      return res.status(400).json({
+        success: false,
+        error: err?.message || '保存公众号配置失败',
+      });
+    }
+  });
+
+  app.delete('/api/wechat/config', async (_req: Request, res: Response) => {
+    try {
+      await clearWeChatCredentialsConfig();
+      return res.json({
+        success: true,
+        configured: false,
+        hasAppId: false,
+        hasAppSecret: false,
+        maskedAppId: '',
+        maskedAppSecret: '',
+        message: '已清除本地保存的公众号凭证。',
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || '清除公众号配置失败',
+      });
+    }
   });
 
   // 2. Test WeChat stable_token & IP whitelist connectivity

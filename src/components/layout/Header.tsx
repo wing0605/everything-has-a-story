@@ -12,6 +12,7 @@ import {
   HelpCircle,
   BarChart3,
   FileUp,
+  Download,
 } from 'lucide-react';
 
 export const Header: React.FC<{
@@ -22,6 +23,8 @@ export const Header: React.FC<{
   onOpenAccount: () => void;
   onOpenQuickDraft: () => void;
   onOpenImportDoc: () => void;
+  onOpenUpdate: () => void;
+  availableUpdateVersion?: string | null;
   onOpenOnboarding: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
@@ -33,6 +36,8 @@ export const Header: React.FC<{
   onOpenAccount,
   onOpenQuickDraft,
   onOpenImportDoc,
+  onOpenUpdate,
+  availableUpdateVersion,
   onOpenOnboarding,
   isDark,
   onToggleTheme,
@@ -171,6 +176,21 @@ export const Header: React.FC<{
               </button>
             </>
           )}
+
+          <button
+            onClick={onOpenUpdate}
+            className={`p-1.5 rounded-lg border transition-colors shrink-0 flex items-center gap-1 ${
+              availableUpdateVersion
+                ? 'border-amber-500/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 px-2'
+                : 'text-stone-500 hover:text-amber-700 dark:text-stone-400 dark:hover:text-amber-400 border-stone-200 dark:border-stone-800'
+            }`}
+            title={availableUpdateVersion ? `发现新版本 v${availableUpdateVersion}，点击在线更新` : '检查软件在线更新'}
+          >
+            <Download className="w-3.5 h-3.5" />
+            {availableUpdateVersion && (
+              <span className="text-2xs font-mono font-semibold hidden xl:inline">v{availableUpdateVersion}</span>
+            )}
+          </button>
 
           <button
             onClick={onOpenOnboarding}
