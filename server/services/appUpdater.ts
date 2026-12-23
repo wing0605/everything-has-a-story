@@ -447,31 +447,32 @@ async function fetchWithSafeRedirects(
     }
 
     const hopSignal = signal || AbortSignal.timeout(30_000);
-    let res: globalThis.Response;
-    try {
-      res = await appFetch(currentUrl, {
+
+    // When no Authorization header is sent, use native `redirect: 'follow'` (Chromium net.fetch)
+    // directly for maximum reliability across Windows proxies/CDNs, then verify final URL host.
+    if (!hopHeaders.Authorization) {
+      const followed = await appFetch(currentUrl, {
         headers: hopHeaders,
-        redirect: 'manual',
+        redirect: 'follow',
         signal: hopSignal,
       });
-    } catch (err: any) {
-      // Defensive fallback if an Electron shell without net.request rejects `redirect: 'manual'`
-      if (/redirect was cancelled/i.test(String(err?.message || '')) && !hopHeaders.Authorization) {
-        const followed = await appFetch(currentUrl, {
-          headers: hopHeaders,
-          redirect: 'follow',
-          signal: hopSignal,
-        });
-        if (followed.url) {
-          assertSafeUpdateDownloadUrl(followed.url);
-        }
-        if (!followed.ok) {
-          throw new Error(`下载更新文件失败 (HTTP ${followed.status})`);
-        }
-        return followed;
+      if (followed.url) {
+        assertSafeUpdateDownloadUrl(followed.url);
       }
-      throw err;
+      if (!followed.ok) {
+        const err: any = new Error(`下载更新文件失败 (HTTP ${followed.status})`);
+        err.httpStatus = followed.status;
+        throw err;
+      }
+      return followed;
     }
+
+    // Authenticated hop (private repo API endpoint): stop at 3xx so Authorization is stripped before S3
+    const res = await appFetch(currentUrl, {
+      headers: hopHeaders,
+      redirect: 'manual',
+      signal: hopSignal,
+    });
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
@@ -483,11 +484,41 @@ async function fetchWithSafeRedirects(
     }
 
     if (!res.ok) {
-      throw new Error(`下载更新文件失败 (HTTP ${res.status})`);
+      const err: any = new Error(`下载更新文件失败 (HTTP ${res.status})`);
+      err.httpStatus = res.status;
+      throw err;
     }
     return res;
   }
   throw new Error('更新下载重定向次数过多');
+}
+
+async function fetchReleaseAssetResponse(
+  asset: ReleaseAssetInfo,
+  publicAccept: string,
+  signal?: AbortSignal
+): Promise<globalThis.Response> {
+  const publicHeaders: Record<string, string> = {
+    Accept: publicAccept,
+    'User-Agent': 'everything-has-a-story-updater',
+  };
+  const hasToken = Boolean(readLocalEnvVar('GIT_SYNC_TOKEN'));
+
+  try {
+    return await fetchWithSafeRedirects(asset.downloadUrl, publicHeaders, 5, signal);
+  } catch (err: any) {
+    const status = Number(err?.httpStatus || 0);
+    // Only fall back to authenticated GitHub API asset endpoint for private repos (401/403/404)
+    if (hasToken && asset.apiUrl && (status === 401 || status === 403 || status === 404)) {
+      return await fetchWithSafeRedirects(
+        asset.apiUrl,
+        buildGitHubHeaders('application/octet-stream'),
+        5,
+        signal
+      );
+    }
+    throw err;
+  }
 }
 
 async function downloadFileWithProgress(
@@ -495,13 +526,6 @@ async function downloadFileWithProgress(
   destPath: string,
   maxBytes: number
 ): Promise<{ sha256: string; totalBytes: number }> {
-  // Prefer GitHub API asset endpoint when GIT_SYNC_TOKEN is set (works for private repos too!)
-  const hasToken = Boolean(readLocalEnvVar('GIT_SYNC_TOKEN'));
-  const downloadUrl = hasToken && asset.apiUrl ? asset.apiUrl : asset.downloadUrl;
-  const headers = buildGitHubHeaders(
-    hasToken && asset.apiUrl ? 'application/octet-stream' : '*/*'
-  );
-
   const downloadController = new AbortController();
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   const resetStallTimer = (ms: number) => {
@@ -514,7 +538,7 @@ async function downloadFileWithProgress(
 
   let res: globalThis.Response;
   try {
-    res = await fetchWithSafeRedirects(downloadUrl, headers, 5, downloadController.signal);
+    res = await fetchReleaseAssetResponse(asset, '*/*', downloadController.signal);
   } catch (err) {
     if (stallTimer) clearTimeout(stallTimer);
     if (downloadController.signal.aborted) {
@@ -593,12 +617,7 @@ async function fetchExpectedSha256(
 ): Promise<string | null> {
   if (!checksumAsset) return null;
   try {
-    const hasToken = Boolean(readLocalEnvVar('GIT_SYNC_TOKEN'));
-    const url = hasToken && checksumAsset.apiUrl ? checksumAsset.apiUrl : checksumAsset.downloadUrl;
-    const res = await fetchWithSafeRedirects(
-      url,
-      buildGitHubHeaders(hasToken && checksumAsset.apiUrl ? 'application/octet-stream' : 'text/plain')
-    );
+    const res = await fetchReleaseAssetResponse(checksumAsset, 'text/plain');
     const text = await res.text();
     const map = parseSha256Sums(text);
     return map[path.basename(targetFileName)] || null;

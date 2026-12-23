@@ -1410,6 +1410,10 @@ test('httpFetch routes non-loopback requests via Electron net.fetch hook, bypass
             (listeners[ev] ||= []).push(fn);
           },
           end() {
+            // Simulate Electron ClientRequest (Writable) firing 'close' right after end() before redirect arrives
+            for (const fn of listeners.close || []) {
+              fn();
+            }
             for (const fn of listeners.redirect || []) {
               fn(302, 'GET', 'https://objects.githubusercontent.com/release/bundle.zip', {});
             }

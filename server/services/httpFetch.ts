@@ -90,6 +90,7 @@ function electronManualRedirectFetch(
 ): Promise<globalThis.Response> {
   return new Promise<globalThis.Response>((resolve, reject) => {
     let settled = false;
+    let abortedByRedirect = false;
     const req = netRequest({
       method: (init?.method || 'GET').toUpperCase(),
       url: urlStr,
@@ -143,6 +144,7 @@ function electronManualRedirectFetch(
       ) => {
         if (settled) return;
         settled = true;
+        abortedByRedirect = true;
         cleanupSignal();
         const headers = normalizeResponseHeaders(responseHeaders);
         if (redirectUrl) {
@@ -170,8 +172,37 @@ function electronManualRedirectFetch(
         return;
       }
 
+      let onBodyAbort: (() => void) | null = null;
+      const cleanupBodyAbort = () => {
+        if (onBodyAbort && init?.signal) {
+          init.signal.removeEventListener('abort', onBodyAbort);
+          onBodyAbort = null;
+        }
+      };
+
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
+          if (init?.signal) {
+            onBodyAbort = () => {
+              cleanupBodyAbort();
+              try {
+                req.abort();
+              } catch {
+                // ignore
+              }
+              try {
+                controller.error(new DOMException('The operation was aborted.', 'AbortError'));
+              } catch {
+                // ignore
+              }
+            };
+            if (init.signal.aborted) {
+              onBodyAbort();
+              return;
+            }
+            init.signal.addEventListener('abort', onBodyAbort, { once: true });
+          }
+
           incoming.on('data', (chunk: Buffer | Uint8Array) => {
             try {
               controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
@@ -180,6 +211,7 @@ function electronManualRedirectFetch(
             }
           });
           incoming.on('end', () => {
+            cleanupBodyAbort();
             try {
               controller.close();
             } catch {
@@ -187,6 +219,7 @@ function electronManualRedirectFetch(
             }
           });
           incoming.on('error', (err: any) => {
+            cleanupBodyAbort();
             try {
               controller.error(err);
             } catch {
@@ -194,6 +227,7 @@ function electronManualRedirectFetch(
             }
           });
           incoming.on('aborted', () => {
+            cleanupBodyAbort();
             try {
               controller.error(new Error('下载连接被远程中断，请重试'));
             } catch {
@@ -202,6 +236,7 @@ function electronManualRedirectFetch(
           });
         },
         cancel() {
+          cleanupBodyAbort();
           try {
             req.abort();
           } catch {
@@ -220,12 +255,15 @@ function electronManualRedirectFetch(
       reject(err);
     });
 
-    req.on('close', () => {
-      if (settled) return;
+    req.on('abort', () => {
+      if (settled || abortedByRedirect) return;
       settled = true;
       cleanupSignal();
-      reject(new Error('网络连接提前关闭，请检查网络或代理后重试'));
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
     });
+
+    // Note: Do NOT reject on `req.on('close')` — in Electron ClientRequest (Node Writable),
+    // `'close'` can fire right after `req.end()` finishes flushing request headers before `'response'`/`'redirect'` arrives.
 
     if (init?.body !== undefined && init?.body !== null) {
       if (typeof init.body === 'string' || Buffer.isBuffer(init.body) || init.body instanceof Uint8Array) {
