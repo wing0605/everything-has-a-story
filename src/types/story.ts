@@ -114,7 +114,11 @@ export type WeChatTheme =
   | 'tech-slate'
   | 'finance-navy'
   | 'cinnabar-ink'
-  | 'rose-editorial';
+  | 'rose-editorial'
+  | 'doocs-classic-blue'
+  | 'doocs-emerald'
+  | 'doocs-vibrant-orange'
+  | 'doocs-royal-purple';
 
 export type WeChatLayoutFormat =
   | 'classic-book'
@@ -122,9 +126,14 @@ export type WeChatLayoutFormat =
   | 'card-digest'
   | 'newspaper-column'
   | 'minimal-journal'
-  | 'tech-doc';
+  | 'tech-doc'
+  | 'doocs-classic'
+  | 'doocs-grace'
+  | 'doocs-simple';
 
 export type WeChatImageFrame = 'clean' | 'magazine-border' | 'polaroid' | 'soft-shadow';
+
+export type WeChatFontFamilyOverride = 'theme' | 'sans' | 'serif' | 'mono';
 
 export interface WeChatLayoutSettings {
   theme: WeChatTheme;
@@ -132,13 +141,25 @@ export interface WeChatLayoutSettings {
   imageFrame?: WeChatImageFrame;
   autoNumberHeadings?: boolean;
   showHeaderMeta?: boolean;
-  fontSize: '15px' | '16px' | '17px';
+  fontSize: '14px' | '15px' | '16px' | '17px';
   lineHeight: '1.75' | '1.9' | '2.1';
   indent: boolean;
   dividerStyle: 'hairline' | 'asterisk' | 'diamond' | 'dots' | 'wave' | 'none';
   showCoverInBody: boolean;
   authorName: string;
   accountName: string;
+  /** Optional custom hex accent color (e.g. #0F4C81) overriding theme primaryAccent */
+  customPrimaryColor?: string;
+  /** Toggle macOS three-dot code window header + language badge */
+  macCodeBlock?: boolean;
+  /** Override theme font family independently */
+  fontFamilyOverride?: WeChatFontFamilyOverride;
+  /** Toggle text-align justify vs left (default true) */
+  justify?: boolean;
+  /** Toggle external Markdown links converted to bottom footnote list (default true) */
+  citeLinks?: boolean;
+  /** Toggle showing centered muted alt caption beneath images (default true) */
+  showImageCaption?: boolean;
 }
 
 export interface PublishAudit {

@@ -331,7 +331,7 @@ export const DocumentImportModal: React.FC<DocumentImportModalProps> = ({
   if (!isOpen) return null;
 
   const liveWordCount = countArticleWords(editContent);
-  const titleOverLimit = editTitle.trim().length > 32;
+  const titleOverLimit = editTitle.trim().length > 64;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 backdrop-blur-[2px] p-4">
@@ -549,7 +549,7 @@ export const DocumentImportModal: React.FC<DocumentImportModalProps> = ({
                           : 'text-stone-400'
                       }`}
                     >
-                      {editTitle.trim().length}/32
+                      {editTitle.trim().length}/64
                     </span>
                   </div>
                   <input

@@ -171,16 +171,24 @@ test('scanWeChatSensitiveWords and checkWeChatHardLimits detect risks accurately
   assert.ok(hits.some((h) => h.word === '稳赚不赔' && h.count === 2));
   assert.ok(hits.some((h) => h.word === '不转不是中国人'));
 
-  const limits = checkWeChatHardLimits({
-    title: 'a'.repeat(35),
+  const limitsOk64 = checkWeChatHardLimits({
+    title: 'a'.repeat(64),
     author: '老陈',
     digest: '短摘要',
     content: '正文内容',
   });
-  assert.equal(limits.titleOk, false);
-  assert.equal(limits.authorOk, true);
-  assert.equal(limits.digestOk, true);
-  assert.equal(limits.contentOk, true);
+  assert.equal(limitsOk64.titleOk, true);
+  assert.equal(limitsOk64.authorOk, true);
+  assert.equal(limitsOk64.digestOk, true);
+  assert.equal(limitsOk64.contentOk, true);
+
+  const limitsOver64 = checkWeChatHardLimits({
+    title: 'a'.repeat(65),
+    author: '老陈',
+    digest: '短摘要',
+    content: '正文内容',
+  });
+  assert.equal(limitsOver64.titleOk, false);
 });
 
 test('mergeStoryListsServer keeps newer timestamp and sorts descending', () => {
@@ -258,8 +266,8 @@ test('generateWeChatInlineHtml with forWeChatApi omits duplicate in-body H1 titl
   assert.ok(!forApi.includes('<h1 '), 'forWeChatApi should omit duplicate H1 title');
 });
 
-test('all 8 WeChat themes and new divider styles render valid inline HTML', () => {
-  assert.equal(WECHAT_THEME_LIST.length, 8);
+test('all 12 WeChat themes and new divider styles render valid inline HTML', () => {
+  assert.equal(WECHAT_THEME_LIST.length, 12);
   for (const theme of WECHAT_THEME_LIST) {
     const html = generateWeChatInlineHtml({
       ...DEFAULT_PROJECT,
@@ -281,10 +289,10 @@ test('all 8 WeChat themes and new divider styles render valid inline HTML', () =
   assert.equal(recommendThemeForStyleMode('xianxia'), 'cinnabar-ink');
 });
 
-test('all 6 structural layout formats, 4 image frames, and 6 presets produce distinct structural HTML', () => {
-  assert.equal(WECHAT_LAYOUT_FORMATS.length, 6);
+test('all 9 structural layout formats, 4 image frames, and 9 presets produce distinct structural HTML', () => {
+  assert.equal(WECHAT_LAYOUT_FORMATS.length, 9);
   assert.equal(WECHAT_IMAGE_FRAMES.length, 4);
-  assert.equal(WECHAT_STYLE_PRESETS.length, 6);
+  assert.equal(WECHAT_STYLE_PRESETS.length, 9);
 
   const sampleMd = [
     '### 核心章节',
@@ -372,6 +380,56 @@ test('all 6 structural layout formats, 4 image frames, and 6 presets produce dis
     { forWeChatApi: true }
   );
   assert.ok(newspaperApiHtml.includes('· 专栏'), 'newspaper-column forWeChatApi should render column meta bar');
+
+  // Doocs formats, standard Markdown images, GFM callouts, ==highlight==, task lists, custom color & Mac code blocks
+  const doocsMd = [
+    '## 第一章 Doocs 排版',
+    '',
+    '### 小节要点',
+    '',
+    '支持 ==荧光高亮==、- 任务清单与本地上传图片。',
+    '',
+    '- [x] 已完成排版',
+    '- [ ] 待推送草稿箱',
+    '',
+    '> [!TIP]',
+    '> 这是一条 Doocs 风格的绿色小贴士提示框。',
+    '',
+    '![本地实拍配图](/local-images/demo-photo.png)',
+    '',
+    '```python',
+    'print("hello wechat")',
+    '```',
+  ].join('\n');
+
+  const doocsBlocks = parseMarkdownBlocks(doocsMd);
+  assert.ok(doocsBlocks.some((b) => b.type === 'image' && b.url === '/local-images/demo-photo.png'));
+  assert.ok(doocsBlocks.some((b) => b.type === 'callout' && b.calloutType === 'TIP'));
+  assert.ok(doocsBlocks.some((b) => b.type === 'code' && b.lang === 'python'));
+
+  const doocsHtml = generateWeChatInlineHtml({
+    ...DEFAULT_PROJECT,
+    layoutSettings: {
+      ...DEFAULT_PROJECT.layoutSettings,
+      theme: 'doocs-classic-blue',
+      layoutFormat: 'doocs-classic',
+      customPrimaryColor: '#FA541C',
+      macCodeBlock: true,
+      fontSize: '14px',
+      justify: false,
+      citeLinks: false,
+      showImageCaption: true,
+    },
+    storyDraft: { ...DEFAULT_PROJECT.storyDraft, content: doocsMd },
+  });
+  assert.ok(doocsHtml.includes('#FA541C'), 'should apply custom primary accent color');
+  assert.ok(doocsHtml.includes('<mark '), 'should render ==highlight==');
+  assert.ok(doocsHtml.includes('☑'), 'should render checked task item');
+  assert.ok(doocsHtml.includes('小贴士'), 'should render GFM TIP callout box');
+  assert.ok(doocsHtml.includes('/local-images/demo-photo.png'), 'should render standard Markdown image');
+  assert.ok(doocsHtml.includes('本地实拍配图'), 'should render image caption');
+  assert.ok(doocsHtml.includes('PYTHON'), 'should show code fence language in Mac code header');
+  assert.ok(doocsHtml.includes('text-align: left'), 'should honor justify: false');
 });
 
 test('runtimePaths honors APP_DATA_ROOT and APP_DIST_DIR overrides for packaged exe builds', () => {

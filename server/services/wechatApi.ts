@@ -20,7 +20,7 @@ const WECHAT_ERROR_HINTS: Record<number, string> = {
   40164: '当前服务器出口 IP 未加入微信公众平台白名单，请将下方识别出的 IP 填入「设置与开发 → 基本配置 → IP 白名单」。',
   45009: '接口调用超过今日频率限制，请稍后重试。',
   45002: '文章正文超过微信 20,000 字符限制，请精简正文或减少冗余内联样式后再推送。',
-  45003: '文章标题超过微信字数限制（请控制在 32 字以内）。',
+  45003: '文章标题超过微信字数限制（请控制在 64 字以内）。',
   45004: '文章摘要超过微信 120 字限制，请精简摘要内容。',
   45166: '草稿内容包含微信禁止的标签或非法外链，请检查正文 HTML。',
   48001: '当前公众号暂无草稿箱 API 权限（个人未认证订阅号无法调用官方接口，请使用右侧「4 步极速复制粘贴」直接发布到微信公众平台）。',
@@ -676,7 +676,7 @@ export function validateWeChatPushPayload(payload: WeChatPushPayload): {
   return {
     ok: true,
     normalized: {
-      title: cleanTitle.slice(0, 32),
+      title: cleanTitle.slice(0, 64),
       author: (payload.author || '').trim().slice(0, 16),
       digest: (payload.digest || '').trim().slice(0, 120),
       htmlContent: resolvedHtml,

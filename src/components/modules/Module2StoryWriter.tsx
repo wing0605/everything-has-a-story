@@ -24,12 +24,12 @@ import {
   Undo2,
   Redo2,
   ShieldAlert,
-  Bold,
-  Heading2,
-  Quote,
-  ImagePlus,
 } from 'lucide-react';
 import { scanWeChatSensitiveWords } from '../../utils/sensitiveWordScanner';
+import {
+  RichMarkdownToolbar,
+  handleEditorImageFiles,
+} from '../common/RichMarkdownToolbar';
 
 interface GoldenOpeningOption {
   styleId: string;
@@ -491,26 +491,28 @@ export const Module2StoryWriter: React.FC = () => {
     syncDraft({ outline: updated });
   };
 
-  const handleInsertFormat = (type: 'h2' | 'bold' | 'quote' | 'image') => {
-    const el = editorRef.current;
-    const start = el ? el.selectionStart : content.length;
-    const end = el ? el.selectionEnd : content.length;
-    const sel = content.slice(start, end);
-    let inserted = '';
-
-    if (type === 'h2') {
-      inserted = `\n\n### ${sel || '小标题名称'}\n\n`;
-    } else if (type === 'bold') {
-      inserted = `**${sel || '需要加粗的金句'}**`;
-    } else if (type === 'quote') {
-      inserted = `\n\n> ${sel || '这里是一段醒目的引用金句或避坑小贴士'}\n\n`;
-    } else if (type === 'image') {
-      const nextNum = (content.match(/\[插图\s*\d+\]/g) || []).length + 1;
-      inserted = `\n\n[插图${nextNum}]\n\n`;
+  const handleEditorPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile();
+        if (f) files.push(f);
+      }
     }
+    if (files.length === 0) return;
+    e.preventDefault();
+    await handleEditorImageFiles(files, editorRef, content, applyContentWithHistory, 'story');
+  };
 
-    const updated = (content.slice(0, start) + inserted + content.slice(end)).replace(/\n{3,}/g, '\n\n');
-    applyContentWithHistory(updated);
+  const handleEditorDrop = async (e: React.DragEvent<HTMLTextAreaElement>) => {
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    const hasImg = Array.from(files).some((f) => f.type.startsWith('image/'));
+    if (!hasImg) return;
+    e.preventDefault();
+    await handleEditorImageFiles(files, editorRef, content, applyContentWithHistory, 'story');
   };
 
   const actionIcons = [Coffee, Flame, Scissors, Feather];
@@ -528,20 +530,20 @@ export const Module2StoryWriter: React.FC = () => {
                 setTitle(e.target.value);
                 syncDraft({ title: e.target.value });
               }}
-              placeholder="输入文章标题（公众号上限32字）..."
+              placeholder="输入文章标题（微信官方上限 64 字，32 字内手机不折叠）..."
               className="w-full pl-3 pr-14 py-1.5 text-sm font-editorial-serif font-bold bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-amber-500"
             />
             <span
-              title="微信公众号标题上限 32 字，推荐控制在 24 字以内避免手机折叠"
+              title="微信公众号官方标题上限 64 字，推荐控制在 32 字以内避免信息流折叠"
               className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-2xs font-mono tabular-nums ${
-                title.trim().length > 32
+                title.trim().length > 64
                   ? 'text-rose-600 font-bold'
-                  : title.trim().length > 24
+                  : title.trim().length > 32
                   ? 'text-amber-600 font-semibold'
                   : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >
-              {title.trim().length}/32
+              {title.trim().length}/64
             </span>
           </div>
           <input
@@ -1063,50 +1065,14 @@ export const Module2StoryWriter: React.FC = () => {
             </div>
           </div>
 
-          {/* Zero-Markdown Beginner Formatting Toolbar */}
-          <div className="px-4 py-1.5 border-b border-stone-100 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-800/40 flex items-center gap-1.5 overflow-x-auto shrink-0">
-            <span className="text-2xs text-stone-400 mr-1 whitespace-nowrap">快捷排版（不用记语法）：</span>
-            <button
-              type="button"
-              onClick={() => handleInsertFormat('h2')}
-              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
-            >
-              <Heading2 className="w-3 h-3 text-amber-600" />
-              <span>小标题</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInsertFormat('bold')}
-              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
-            >
-              <Bold className="w-3 h-3 text-amber-600" />
-              <span>加粗选中</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInsertFormat('quote')}
-              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
-            >
-              <Quote className="w-3 h-3 text-amber-600" />
-              <span>引用卡片</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleInsertFormat('image')}
-              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
-            >
-              <ImagePlus className="w-3 h-3 text-amber-600" />
-              <span>插入插图位</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleAutoSplitLongParagraphs}
-              className="px-2 py-1 rounded bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 hover:border-amber-500 text-2xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1 whitespace-nowrap"
-            >
-              <SplitSquareVertical className="w-3 h-3 text-amber-600" />
-              <span>一键分段</span>
-            </button>
-          </div>
+          {/* Full Rich Markdown & Local Image Upload Toolbar */}
+          <RichMarkdownToolbar
+            textareaRef={editorRef}
+            value={content}
+            onChange={applyContentWithHistory}
+            onSplitParagraphs={handleAutoSplitLongParagraphs}
+            uploadPrefix="story"
+          />
 
           <textarea
             ref={editorRef}
@@ -1115,9 +1081,14 @@ export const Module2StoryWriter: React.FC = () => {
               setContent(e.target.value);
               syncDraft({ content: e.target.value });
             }}
+            onPaste={(e) => void handleEditorPaste(e)}
+            onDrop={(e) => void handleEditorDrop(e)}
+            onDragOver={(e) => {
+              if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+            }}
             onSelect={handleSelectText}
             onMouseUp={handleSelectText}
-            placeholder="正文内容将在此显示... 可直接编辑修改，或点击左侧「生成完整正文初稿」。支持划词精修。"
+            placeholder="正文内容将在此显示... 可直接编辑修改、Ctrl+V 粘贴或拖拽本地图片，也支持划词精修。"
             className="flex-1 w-full p-4 sm:p-5 text-base font-editorial-serif text-stone-900 dark:text-stone-100 bg-transparent border-none focus:outline-none leading-loose resize-none tracking-wide selection:bg-amber-200 dark:selection:bg-amber-900 min-h-[400px] desk:min-h-0"
           />
         </div>

@@ -118,8 +118,8 @@ function finalizeDocument(params: {
   if (!title) {
     title = stripFileExtension(params.sourceFileName);
   }
-  if (title.length > 32) {
-    warnings.push(`原标题共 ${title.length} 字，超过微信公众号 32 字上限，建议在下方精简后再推送。`);
+  if (title.length > 64) {
+    warnings.push(`原标题共 ${title.length} 字，超过微信公众号 64 字上限，建议在下方精简后再推送。`);
   }
 
   const wordCount = countArticleWords(content);

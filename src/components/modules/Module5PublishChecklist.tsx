@@ -567,7 +567,7 @@ ${(audit?.complianceTips || []).map((t, i) => `${i + 1}. ${t}`).join('\n')}
             </h3>
             <div className="flex items-center gap-2 text-2xs font-mono">
               <span className={limits.titleOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>
-                标题 {limits.titleLength}/32
+                标题 {limits.titleLength}/64
               </span>
               <span>·</span>
               <span className={limits.authorOk ? 'text-emerald-600' : 'text-rose-600 font-bold'}>

@@ -1,13 +1,19 @@
 import {
   StoryProject,
   StoryStyleMode,
+  WeChatFontFamilyOverride,
   WeChatImageFrame,
   WeChatLayoutFormat,
   WeChatTheme,
 } from '../types/story';
 import { withBasePath } from './assetUrl';
 
-export type WeChatThemeCategory = 'story' | 'guide' | 'tech_finance' | 'classic_emotion';
+export type WeChatThemeCategory =
+  | 'doocs'
+  | 'story'
+  | 'guide'
+  | 'tech_finance'
+  | 'classic_emotion';
 
 export interface WeChatThemeStyle {
   id: WeChatTheme;
@@ -37,7 +43,122 @@ export interface WeChatThemeStyle {
   quoteStyle: 'left-bar' | 'soft-card' | 'top-bottom-rule' | 'editorial-indent';
 }
 
+export const DOOCS_COLOR_SWATCHES: { name: string; color: string }[] = [
+  { name: '经典深海蓝', color: '#0F4C81' },
+  { name: '翡翠绿', color: '#07C160' },
+  { name: '活力橘', color: '#FA541C' },
+  { name: '优雅紫', color: '#6C5CE7' },
+  { name: '玫瑰红', color: '#E11D48' },
+  { name: '琥珀暖棕', color: '#B45309' },
+  { name: '青黛墨绿', color: '#0F766E' },
+  { name: '极简石墨黑', color: '#1F2937' },
+];
+
+export const WECHAT_FONT_OVERRIDES: {
+  id: WeChatFontFamilyOverride;
+  label: string;
+  fontFamily?: string;
+}[] = [
+  { id: 'theme', label: '跟随主题默认' },
+  {
+    id: 'sans',
+    label: '现代无衬线',
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+  },
+  {
+    id: 'serif',
+    label: '书卷衬线宋体',
+    fontFamily: 'Noto Serif SC, Songti SC, STSong, Georgia, serif',
+  },
+  {
+    id: 'mono',
+    label: '等宽极客风',
+    fontFamily: 'Menlo, Monaco, Consolas, "PingFang SC", monospace',
+  },
+];
+
 export const WECHAT_THEMES: Record<WeChatTheme, WeChatThemeStyle> = {
+  'doocs-classic-blue': {
+    id: 'doocs-classic-blue',
+    name: 'Doocs 经典深海蓝',
+    category: 'doocs',
+    desc: '源自 md.doocs.org 经典配色：克制深海蓝与纯白留白，适合技术干货与专栏长文',
+    styleHint: '经典深海蓝 · Doocs 标志风',
+    bg: '#F7F9FC',
+    containerBg: '#FFFFFF',
+    textColor: '#2B2B2B',
+    primaryAccent: '#0F4C81',
+    secondaryAccent: '#1D6FA5',
+    quoteBg: '#F4F8FB',
+    quoteBorder: '#0F4C81',
+    dividerColor: '#DCE6F0',
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+    isSerif: false,
+    headingStyle: 'accent-bar',
+    quoteStyle: 'left-bar',
+  },
+  'doocs-emerald': {
+    id: 'doocs-emerald',
+    name: 'Doocs 经典翡翠绿',
+    category: 'doocs',
+    desc: '清爽微信翡翠绿主色，层次利落耐读，适配公众号全品类图文与方法论清单',
+    styleHint: '微信翡翠绿 · 轻盈清爽',
+    bg: '#F6FBF8',
+    containerBg: '#FFFFFF',
+    textColor: '#262626',
+    primaryAccent: '#0F9D58',
+    secondaryAccent: '#07C160',
+    quoteBg: '#F2FAF6',
+    quoteBorder: '#0F9D58',
+    dividerColor: '#D6EFE2',
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif',
+    isSerif: false,
+    headingStyle: 'accent-bar',
+    quoteStyle: 'soft-card',
+  },
+  'doocs-vibrant-orange': {
+    id: 'doocs-vibrant-orange',
+    name: 'Doocs 活力暖橘',
+    category: 'doocs',
+    desc: '明快暖橘点缀，视觉抓手强，适合效率工具、个人成长与高互动热文',
+    styleHint: '活力暖橘 · 视觉亮眼',
+    bg: '#FFF9F5',
+    containerBg: '#FFFFFF',
+    textColor: '#2B2B2B',
+    primaryAccent: '#FA541C',
+    secondaryAccent: '#FF7A45',
+    quoteBg: '#FFF5F0',
+    quoteBorder: '#FA541C',
+    dividerColor: '#FADCC8',
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif',
+    isSerif: false,
+    headingStyle: 'soft-tint',
+    quoteStyle: 'left-bar',
+  },
+  'doocs-royal-purple': {
+    id: 'doocs-royal-purple',
+    name: 'Doocs 优雅紫韵',
+    category: 'doocs',
+    desc: '柔和雅致的紫罗兰主色，高级不张扬，适合设计思考、书评影评与品牌专栏',
+    styleHint: '雅致紫韵 · 细腻高级',
+    bg: '#F9F8FF',
+    containerBg: '#FFFFFF',
+    textColor: '#2D2A37',
+    primaryAccent: '#6C5CE7',
+    secondaryAccent: '#8E7FF0',
+    quoteBg: '#F6F4FF',
+    quoteBorder: '#6C5CE7',
+    dividerColor: '#E2DDFB',
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+    isSerif: false,
+    headingStyle: 'centered-ornament',
+    quoteStyle: 'soft-card',
+  },
   'warm-paper': {
     id: 'warm-paper',
     name: '暖黄纸质书',
@@ -202,9 +323,37 @@ export interface WeChatLayoutFormatMeta {
   desc: string;
   recommendedFrame: WeChatImageFrame;
   defaultAutoNumber: boolean;
+  defaultMacCode?: boolean;
 }
 
 export const WECHAT_LAYOUT_FORMATS: WeChatLayoutFormatMeta[] = [
+  {
+    id: 'doocs-classic',
+    name: 'Doocs 经典',
+    tagline: '居中色块标题 · Mac 代码窗',
+    desc: '复刻 md.doocs.org 经典版式：居中实心胶囊 H2、左竖线 H3、清透引用盒与 Mac 风格代码块',
+    recommendedFrame: 'soft-shadow',
+    defaultAutoNumber: false,
+    defaultMacCode: true,
+  },
+  {
+    id: 'doocs-grace',
+    name: 'Doocs 优雅',
+    tagline: '柔和渐变底纹 · 轻盈卡片',
+    desc: 'md.doocs.org 优雅风：圆角浅底渐变标题、细腻层级小节与立体微阴影引文卡片',
+    recommendedFrame: 'soft-shadow',
+    defaultAutoNumber: false,
+    defaultMacCode: true,
+  },
+  {
+    id: 'doocs-simple',
+    name: 'Doocs 简洁',
+    tagline: '极简细线 · 留白克制',
+    desc: 'md.doocs.org 简洁风：去冗余装饰、细腻底部细线标题与舒适留白，专注文字本身',
+    recommendedFrame: 'clean',
+    defaultAutoNumber: false,
+    defaultMacCode: true,
+  },
   {
     id: 'classic-book',
     name: '书卷长文',
@@ -252,6 +401,7 @@ export const WECHAT_LAYOUT_FORMATS: WeChatLayoutFormatMeta[] = [
     desc: '等宽元信息头栏、macOS 三点代码窗口与工程 Note 提示盒，硬核清晰',
     recommendedFrame: 'soft-shadow',
     defaultAutoNumber: true,
+    defaultMacCode: true,
   },
 ];
 
@@ -273,9 +423,49 @@ export interface WeChatStylePreset {
   autoNumberHeadings: boolean;
   showHeaderMeta: boolean;
   indent: boolean;
+  macCodeBlock?: boolean;
 }
 
 export const WECHAT_STYLE_PRESETS: WeChatStylePreset[] = [
+  {
+    id: 'preset-doocs-classic',
+    name: 'Doocs 经典 · 深海蓝',
+    subtitle: '胶囊标题 + Mac 代码窗',
+    theme: 'doocs-classic-blue',
+    layoutFormat: 'doocs-classic',
+    imageFrame: 'soft-shadow',
+    dividerStyle: 'hairline',
+    autoNumberHeadings: false,
+    showHeaderMeta: true,
+    indent: false,
+    macCodeBlock: true,
+  },
+  {
+    id: 'preset-doocs-grace',
+    name: 'Doocs 优雅 · 翡翠绿',
+    subtitle: '柔和渐变 + 微信绿调',
+    theme: 'doocs-emerald',
+    layoutFormat: 'doocs-grace',
+    imageFrame: 'soft-shadow',
+    dividerStyle: 'dots',
+    autoNumberHeadings: false,
+    showHeaderMeta: true,
+    indent: false,
+    macCodeBlock: true,
+  },
+  {
+    id: 'preset-doocs-simple',
+    name: 'Doocs 简洁 · 活力橘',
+    subtitle: '极简细线 + 暖橘强调',
+    theme: 'doocs-vibrant-orange',
+    layoutFormat: 'doocs-simple',
+    imageFrame: 'clean',
+    dividerStyle: 'hairline',
+    autoNumberHeadings: false,
+    showHeaderMeta: false,
+    indent: false,
+    macCodeBlock: true,
+  },
   {
     id: 'preset-sanlian',
     name: '人物志 · 深度杂志',
@@ -323,6 +513,7 @@ export const WECHAT_STYLE_PRESETS: WeChatStylePreset[] = [
     autoNumberHeadings: true,
     showHeaderMeta: true,
     indent: false,
+    macCodeBlock: true,
   },
   {
     id: 'preset-journal',
@@ -370,9 +561,26 @@ export function recommendThemeForStyleMode(mode?: StoryStyleMode): WeChatTheme {
   }
 }
 
+export type CalloutType = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION';
+
 export interface MarkdownBlock {
-  type: 'code' | 'heading' | 'quote' | 'list' | 'table' | 'hr' | 'image_slot' | 'paragraph';
+  type:
+    | 'code'
+    | 'heading'
+    | 'quote'
+    | 'callout'
+    | 'list'
+    | 'table'
+    | 'hr'
+    | 'image_slot'
+    | 'image'
+    | 'paragraph';
   text: string;
+  level?: 1 | 2 | 3 | 4;
+  lang?: string;
+  url?: string;
+  calloutType?: CalloutType;
+  calloutTitle?: string;
   rows?: string[][];
   slotIndex?: number;
 }
@@ -399,6 +607,17 @@ function sanitizeImgSrc(rawUrl: string): string {
   return '';
 }
 
+function mixHexWithWhite(hex: string, whiteRatio = 0.92): string {
+  const clean = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#F7F8FA';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const mix = (c: number) => Math.round(c * (1 - whiteRatio) + 255 * whiteRatio);
+  const toHex = (c: number) => c.toString(16).padStart(2, '0');
+  return `#${toHex(mix(r))}${toHex(mix(g))}${toHex(mix(b))}`;
+}
+
 export interface WeChatHtmlOptions {
   /**
    * When true, omits the in-body <h1> title & author block because WeChat's
@@ -423,8 +642,9 @@ export interface WeChatReadabilityMetrics {
 export function analyzeWeChatReadability(content: string, title: string): WeChatReadabilityMetrics {
   const trimmedTitle = (title || '').trim();
   const titleLen = trimmedTitle.length;
+  // WeChat Official Account hard limit is 64 chars; <= 32 chars displays cleanly without mobile folding
   const titleStatus: WeChatReadabilityMetrics['titleStatus'] =
-    titleLen === 0 ? 'empty' : titleLen <= 24 ? 'ideal' : titleLen <= 32 ? 'warn' : 'over';
+    titleLen === 0 ? 'empty' : titleLen <= 32 ? 'ideal' : titleLen <= 64 ? 'warn' : 'over';
 
   const blocks = parseMarkdownBlocks(content || '');
   const paragraphs = blocks.filter((b) => b.type === 'paragraph');
@@ -459,49 +679,128 @@ interface FootnoteLink {
 function renderInlineMarkdown(
   text: string,
   accentColor: string,
-  footnotes: FootnoteLink[]
+  footnotes: FootnoteLink[],
+  citeLinks = true,
+  highlightBg = '#FEF3C7'
 ): string {
-  // Extract markdown links first so URLs aren't mangled by emphasis regexes
-  const linkPlaceholders: string[] = [];
-  const withLinkTokens = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
-    const existing = footnotes.find((f) => f.url === url);
-    let idx: number;
-    if (existing) {
-      idx = existing.index;
-    } else {
-      idx = footnotes.length + 1;
-      footnotes.push({ index: idx, label, url });
+  const placeholders: string[] = [];
+
+  // 1. Extract inline markdown images ![alt](url) if placed inside text
+  let tokenized = text.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
+    (_m, alt, rawUrl, title) => {
+      const safeSrc = sanitizeImgSrc(rawUrl);
+      if (!safeSrc) return escapeHtml(alt || '');
+      const token = `__WECHAT_TOKEN_${placeholders.length}__`;
+      const safeAlt = escapeHtml(alt || title || '插图');
+      placeholders.push(
+        `<img src="${safeSrc}" alt="${safeAlt}" style="max-width: 100%; border-radius: 6px; display: block; margin: 12px auto;" />`
+      );
+      return token;
     }
-    const token = `__WECHAT_LINK_${linkPlaceholders.length}__`;
-    linkPlaceholders.push(
-      `<span style="color: ${accentColor}; border-bottom: 1px dashed ${accentColor};">${escapeHtml(
-        label
-      )}</span><sup style="color: ${accentColor}; font-size: 11px; margin-left: 2px;">[${idx}]</sup>`
+  );
+
+  // 2. Extract markdown links so URLs aren't mangled by emphasis regexes
+  tokenized = tokenized.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+    const token = `__WECHAT_TOKEN_${placeholders.length}__`;
+    if (citeLinks) {
+      const existing = footnotes.find((f) => f.url === url);
+      let idx: number;
+      if (existing) {
+        idx = existing.index;
+      } else {
+        idx = footnotes.length + 1;
+        footnotes.push({ index: idx, label, url });
+      }
+      placeholders.push(
+        `<span style="color: ${accentColor}; border-bottom: 1px dashed ${accentColor};">${escapeHtml(
+          label
+        )}</span><sup style="color: ${accentColor}; font-size: 11px; margin-left: 2px;">[${idx}]</sup>`
+      );
+    } else {
+      placeholders.push(
+        `<span style="color: ${accentColor}; border-bottom: 1px solid ${accentColor};">${escapeHtml(
+          label
+        )}</span>`
+      );
+    }
+    return token;
+  });
+
+  // 3. Extract inline code before emphasis rules
+  tokenized = tokenized.replace(/`([^`]+)`/g, (_m, code) => {
+    const token = `__WECHAT_TOKEN_${placeholders.length}__`;
+    placeholders.push(
+      `<code style="background-color: rgba(0,0,0,0.06); color: ${accentColor}; padding: 2px 5px; border-radius: 3px; font-family: Menlo, Monaco, Consolas, monospace; font-size: 0.9em;">${escapeHtml(
+        code
+      )}</code>`
     );
     return token;
   });
 
-  let html = escapeHtml(withLinkTokens);
+  let html = escapeHtml(tokenized);
   html = html
     .replace(
-      /`([^`]+)`/g,
-      '<code style="background-color: rgba(0,0,0,0.06); padding: 2px 5px; border-radius: 3px; font-family: Menlo, Monaco, Consolas, monospace; font-size: 0.9em;">$1</code>'
+      /==(.+?)==/g,
+      `<mark style="background-color: ${highlightBg}; color: inherit; padding: 1px 4px; border-radius: 3px;">$1</mark>`
     )
     .replace(/\*\*(.+?)\*\*/g, `<strong style="font-weight: 700; color: ${accentColor};">$1</strong>`)
     .replace(/~~(.+?)~~/g, '<del style="color: #888888; text-decoration: line-through;">$1</del>')
     .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em style="font-style: italic;">$1</em>');
 
-  linkPlaceholders.forEach((rendered, i) => {
-    html = html.replace(`__WECHAT_LINK_${i}__`, rendered);
+  placeholders.forEach((rendered, i) => {
+    html = html.replace(`__WECHAT_TOKEN_${i}__`, rendered);
   });
 
   return html;
 }
 
+const CALLOUT_DEFAULTS: Record<
+  CalloutType,
+  { label: string; icon: string; border: string; bg: string; titleColor: string }
+> = {
+  NOTE: {
+    label: '说明',
+    icon: 'ℹ',
+    border: '#0969DA',
+    bg: '#F0F7FF',
+    titleColor: '#0969DA',
+  },
+  TIP: {
+    label: '小贴士',
+    icon: '💡',
+    border: '#1A7F37',
+    bg: '#F0FDF4',
+    titleColor: '#15803D',
+  },
+  IMPORTANT: {
+    label: '重点提示',
+    icon: '✦',
+    border: '#8250DF',
+    bg: '#F5F3FF',
+    titleColor: '#6D28D9',
+  },
+  WARNING: {
+    label: '注意避坑',
+    icon: '⚠',
+    border: '#D97706',
+    bg: '#FFFBEB',
+    titleColor: '#B45309',
+  },
+  CAUTION: {
+    label: '风险警示',
+    icon: '❗',
+    border: '#CF222E',
+    bg: '#FEF2F2',
+    titleColor: '#B91C1C',
+  },
+};
+
 export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
-  const rawLines = (content || '').split('\n');
+  const rawLines = (content || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
   let inCodeBlock = false;
+  let codeLang = '';
   let codeLines: string[] = [];
 
   for (let i = 0; i < rawLines.length; i++) {
@@ -511,10 +810,12 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
     if (trimmed.startsWith('```')) {
       if (!inCodeBlock) {
         inCodeBlock = true;
+        codeLang = trimmed.slice(3).trim().split(/\s+/)[0] || '';
         codeLines = [];
       } else {
         inCodeBlock = false;
-        blocks.push({ type: 'code', text: codeLines.join('\n') });
+        blocks.push({ type: 'code', text: codeLines.join('\n'), lang: codeLang || undefined });
+        codeLang = '';
       }
       continue;
     }
@@ -533,6 +834,17 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
         type: 'image_slot',
         text: trimmed,
         slotIndex: Math.max(0, parseInt(slotMatch[1], 10) - 1),
+      });
+      continue;
+    }
+
+    // Standalone Markdown image: ![caption](url) or ![caption](url "title")
+    const imgMatch = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(trimmed);
+    if (imgMatch) {
+      blocks.push({
+        type: 'image',
+        text: (imgMatch[1] || imgMatch[3] || '').trim(),
+        url: imgMatch[2].trim(),
       });
       continue;
     }
@@ -564,20 +876,52 @@ export function parseMarkdownBlocks(content: string): MarkdownBlock[] {
       continue;
     }
 
-    if (/^#{1,3}\s+/.test(trimmed)) {
-      blocks.push({ type: 'heading', text: trimmed.replace(/^#{1,3}\s+/, '') });
-    } else if (trimmed.startsWith('>')) {
-      blocks.push({ type: 'quote', text: trimmed.replace(/^>\s*/, '') });
-    } else if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
-      blocks.push({ type: 'list', text: trimmed });
-    } else {
-      blocks.push({ type: 'paragraph', text: trimmed });
+    // Multi-level headings H1..H4
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = Math.min(4, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3 | 4;
+      blocks.push({ type: 'heading', level, text: headingMatch[2].trim() });
+      continue;
     }
+
+    // Blockquotes & GFM Alert Callouts (> [!NOTE] / > [!TIP] / > [!IMPORTANT] / > [!WARNING] / > [!CAUTION])
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [trimmed.replace(/^>\s?/, '')];
+      while (i + 1 < rawLines.length && rawLines[i + 1].trim().startsWith('>')) {
+        i++;
+        quoteLines.push(rawLines[i].trim().replace(/^>\s?/, ''));
+      }
+
+      const firstLine = quoteLines[0].trim();
+      const calloutMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i.exec(firstLine);
+      if (calloutMatch) {
+        const calloutType = calloutMatch[1].toUpperCase() as CalloutType;
+        const customTitle = (calloutMatch[2] || '').trim();
+        const bodyLines = quoteLines.slice(1).filter((l, idx, arr) => l.trim().length > 0 || (idx > 0 && idx < arr.length - 1));
+        blocks.push({
+          type: 'callout',
+          calloutType,
+          calloutTitle: customTitle || CALLOUT_DEFAULTS[calloutType].label,
+          text: bodyLines.join('\n') || customTitle || CALLOUT_DEFAULTS[calloutType].label,
+        });
+      } else {
+        blocks.push({ type: 'quote', text: quoteLines.filter((l) => l.trim()).join('\n') });
+      }
+      continue;
+    }
+
+    // Bullet, ordered, or task list item
+    if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
+      blocks.push({ type: 'list', text: trimmed });
+      continue;
+    }
+
+    blocks.push({ type: 'paragraph', text: trimmed });
   }
 
   // Close unclosed code fence gracefully
   if (inCodeBlock && codeLines.length > 0) {
-    blocks.push({ type: 'code', text: codeLines.join('\n') });
+    blocks.push({ type: 'code', text: codeLines.join('\n'), lang: codeLang || undefined });
   }
 
   return blocks;
@@ -590,7 +934,26 @@ export function generateWeChatInlineHtml(
   const settings = project.layoutSettings;
   const draft = project.storyDraft;
   const illustrations = project.illustrations || [];
-  const currentTheme = WECHAT_THEMES[settings.theme] || WECHAT_THEMES['warm-paper'];
+  const baseTheme = WECHAT_THEMES[settings.theme] || WECHAT_THEMES['warm-paper'];
+
+  const customHex =
+    settings.customPrimaryColor && /^#[0-9a-fA-F]{6}$/.test(settings.customPrimaryColor.trim())
+      ? settings.customPrimaryColor.trim()
+      : '';
+
+  const fontOverrideMeta =
+    settings.fontFamilyOverride && settings.fontFamilyOverride !== 'theme'
+      ? WECHAT_FONT_OVERRIDES.find((f) => f.id === settings.fontFamilyOverride)
+      : undefined;
+
+  const currentTheme: WeChatThemeStyle = {
+    ...baseTheme,
+    primaryAccent: customHex || baseTheme.primaryAccent,
+    quoteBorder: customHex || baseTheme.quoteBorder,
+    quoteBg: customHex ? mixHexWithWhite(customHex, 0.93) : baseTheme.quoteBg,
+    fontFamily: fontOverrideMeta?.fontFamily || baseTheme.fontFamily,
+  };
+
   const layoutFormat: WeChatLayoutFormat = settings.layoutFormat || 'classic-book';
   const formatMeta =
     WECHAT_LAYOUT_FORMATS.find((f) => f.id === layoutFormat) || WECHAT_LAYOUT_FORMATS[0];
@@ -599,11 +962,18 @@ export function generateWeChatInlineHtml(
     settings.autoNumberHeadings !== undefined
       ? settings.autoNumberHeadings
       : formatMeta.defaultAutoNumber;
-  const showHeaderMeta = settings.showHeaderMeta ?? layoutFormat !== 'classic-book';
+  const showHeaderMeta =
+    settings.showHeaderMeta ?? (layoutFormat !== 'classic-book' && layoutFormat !== 'doocs-simple');
+  const useMacCode =
+    settings.macCodeBlock ?? Boolean(formatMeta.defaultMacCode || layoutFormat === 'tech-doc');
+  const citeLinks = settings.citeLinks !== false;
+  const showImageCaption = settings.showImageCaption !== false;
+  const textAlign = settings.justify === false ? 'left' : 'justify';
+  const highlightBg = mixHexWithWhite(currentTheme.primaryAccent, 0.82);
 
   const wordCount = draft.wordCount || (draft.content || '').replace(/\s+/g, '').length;
   const readMin = Math.max(1, Math.round(wordCount / 360));
-  const accent2 = currentTheme.secondaryAccent || currentTheme.primaryAccent;
+  const accent2 = customHex ? mixHexWithWhite(customHex, 0.2) : currentTheme.secondaryAccent || currentTheme.primaryAccent;
 
   let dividerHtml = '';
   if (settings.dividerStyle === 'hairline') {
@@ -618,9 +988,65 @@ export function generateWeChatInlineHtml(
     dividerHtml = `<div style="text-align: center; margin: 28px auto; color: ${currentTheme.primaryAccent}; font-size: 13px; letter-spacing: 6px; opacity: 0.8;">〰 〰 〰</div>`;
   }
 
-  const renderHeadingHtml = (renderedText: string, headingIndex: number): string => {
+  const blocks = parseMarkdownBlocks(draft.content || '');
+  const hasExplicitH2 = blocks.some((b) => b.type === 'heading' && (b.level === 1 || b.level === 2));
+
+  const renderHeadingHtml = (
+    renderedText: string,
+    headingIndex: number,
+    rawLevel: 1 | 2 | 3 | 4 = 2
+  ): string => {
     const numStr = String(headingIndex).padStart(2, '0');
     const baseFont = `font-family: ${currentTheme.fontFamily}; line-height: 1.45;`;
+
+    // Determine effective heading level:
+    // If article only uses ### (legacy default), treat ### as primary section heading (effective 2)
+    const effectiveLevel = !hasExplicitH2 && rawLevel === 3 ? 2 : !hasExplicitH2 && rawLevel === 4 ? 3 : rawLevel;
+
+    // Secondary (H3) & Tertiary (H4) sub-headings when primary H2 exists
+    if (effectiveLevel === 3) {
+      if (layoutFormat === 'doocs-simple') {
+        return `<h3 style="font-size: 15px; font-weight: bold; color: ${currentTheme.primaryAccent}; ${baseFont} margin: 24px 0 10px 0;">${renderedText}</h3>`;
+      }
+      return `<h3 style="font-size: 15px; font-weight: bold; color: ${currentTheme.textColor}; ${baseFont} margin: 24px 0 12px 0; padding-left: 10px; border-left: 3px solid ${currentTheme.primaryAccent};">${renderedText}</h3>`;
+    }
+
+    if (effectiveLevel >= 4) {
+      return `<h4 style="font-size: 14px; font-weight: bold; color: ${currentTheme.primaryAccent}; ${baseFont} margin: 18px 0 8px 0;"><span style="margin-right: 6px;">●</span>${renderedText}</h4>`;
+    }
+
+    // Doocs Classic: signature centered solid accent capsule H2
+    if (layoutFormat === 'doocs-classic') {
+      return `
+        <section style="margin: 34px 0 18px 0; text-align: center;">
+          <h2 style="font-size: 16px; font-weight: bold; ${baseFont} margin: 0; display: inline-block; background-color: ${currentTheme.primaryAccent}; color: #FFFFFF; padding: 5px 18px; border-radius: 6px; letter-spacing: 0.6px;">
+            ${autoNumberHeadings ? `${numStr} · ` : ''}${renderedText}
+          </h2>
+        </section>
+      `;
+    }
+
+    // Doocs Grace: soft rounded tint capsule with subtle bottom shadow & left bar
+    if (layoutFormat === 'doocs-grace') {
+      return `
+        <section style="margin: 32px 0 16px 0; text-align: center;">
+          <h2 style="font-size: 16px; font-weight: bold; color: ${currentTheme.primaryAccent}; ${baseFont} margin: 0; display: inline-block; background-color: ${currentTheme.quoteBg}; padding: 6px 20px; border-radius: 999px; border: 1px solid ${currentTheme.dividerColor}; box-shadow: 0 2px 6px rgba(0,0,0,0.04); letter-spacing: 0.5px;">
+            ${autoNumberHeadings ? `<span style="opacity: 0.7; margin-right: 6px;">${numStr}</span>` : ''}${renderedText}
+          </h2>
+        </section>
+      `;
+    }
+
+    // Doocs Simple: ultra-clean minimal hairline bottom border
+    if (layoutFormat === 'doocs-simple') {
+      return `
+        <section style="margin: 30px 0 14px 0; padding-bottom: 6px; border-bottom: 1.5px solid ${currentTheme.primaryAccent};">
+          <h2 style="font-size: 17px; font-weight: bold; color: ${currentTheme.textColor}; ${baseFont} margin: 0; letter-spacing: 0.4px;">
+            ${autoNumberHeadings ? `<span style="color: ${currentTheme.primaryAccent}; margin-right: 6px;">${numStr}.</span>` : ''}${renderedText}
+          </h2>
+        </section>
+      `;
+    }
 
     if (layoutFormat === 'numbered-magazine') {
       return `
@@ -706,8 +1132,69 @@ export function generateWeChatInlineHtml(
     }
   };
 
-  const renderQuoteHtml = (renderedText: string): string => {
+  const renderCalloutHtml = (
+    calloutType: CalloutType,
+    title: string,
+    rawBody: string
+  ): string => {
+    const meta = CALLOUT_DEFAULTS[calloutType] || CALLOUT_DEFAULTS.NOTE;
+    const bodyParagraphs = rawBody
+      .split('\n')
+      .filter((l) => l.trim())
+      .map(
+        (line) =>
+          `<p style="margin: 4px 0 0 0; font-size: 14px; line-height: 1.8; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily};">${renderInlineMarkdown(
+            line,
+            meta.titleColor,
+            footnotes,
+            citeLinks,
+            highlightBg
+          )}</p>`
+      )
+      .join('');
+
+    return `
+      <section style="margin: 20px 0; padding: 13px 16px; background-color: ${meta.bg}; border-left: 4px solid ${meta.border}; border-radius: 0 8px 8px 0; font-family: ${currentTheme.fontFamily};">
+        <p style="margin: 0 0 4px 0; font-size: 13px; font-weight: bold; color: ${meta.titleColor}; letter-spacing: 0.3px;">
+          <span style="margin-right: 6px;">${meta.icon}</span>${escapeHtml(title)}
+        </p>
+        ${bodyParagraphs}
+      </section>
+    `;
+  };
+
+  const renderQuoteHtml = (rawQuoteText: string): string => {
+    const renderedText = rawQuoteText
+      .split('\n')
+      .map((line) =>
+        renderInlineMarkdown(line, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)
+      )
+      .join('<br/>');
     const base = `color: ${currentTheme.textColor}; font-size: 14px; line-height: 1.85; font-family: ${currentTheme.fontFamily};`;
+
+    if (layoutFormat === 'doocs-classic') {
+      return `
+        <blockquote style="margin: 20px 0; padding: 13px 16px; background-color: #F7F7F7; border-left: 4px solid ${currentTheme.primaryAccent}; border-radius: 0 6px 6px 0; ${base}">
+          <p style="margin: 0;">${renderedText}</p>
+        </blockquote>
+      `;
+    }
+
+    if (layoutFormat === 'doocs-grace') {
+      return `
+        <blockquote style="margin: 22px 0; padding: 14px 18px; background-color: ${currentTheme.quoteBg}; border-left: 4px solid ${currentTheme.primaryAccent}; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); ${base}">
+          <p style="margin: 0;">${renderedText}</p>
+        </blockquote>
+      `;
+    }
+
+    if (layoutFormat === 'doocs-simple') {
+      return `
+        <blockquote style="margin: 18px 0; padding: 8px 14px; border-left: 3px solid ${currentTheme.primaryAccent}; color: #595959; font-size: 14px; line-height: 1.8; font-family: ${currentTheme.fontFamily};">
+          <p style="margin: 0;">${renderedText}</p>
+        </blockquote>
+      `;
+    }
 
     if (layoutFormat === 'numbered-magazine') {
       return `
@@ -766,8 +1253,32 @@ export function generateWeChatInlineHtml(
   };
 
   const renderListHtml = (rawListLine: string): string => {
+    // Support GFM Task List: - [x] Done / - [ ] Todo
+    const taskMatch = /^[-*]\s+\[([ xX])\]\s+(.*)$/.exec(rawListLine);
+    if (taskMatch) {
+      const checked = taskMatch[1].toLowerCase() === 'x';
+      const renderedTask = renderInlineMarkdown(
+        taskMatch[2],
+        currentTheme.primaryAccent,
+        footnotes,
+        citeLinks,
+        highlightBg
+      );
+      const box = checked
+        ? `<span style="display: inline-block; color: ${currentTheme.primaryAccent}; font-weight: bold; margin-right: 7px;">☑</span>`
+        : `<span style="display: inline-block; color: #9CA3AF; font-weight: bold; margin-right: 7px;">☐</span>`;
+      const textStyle = checked ? 'color: #78716C; text-decoration: line-through;' : `color: ${currentTheme.textColor};`;
+      return `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; ${textStyle} font-family: ${currentTheme.fontFamily}; margin: 0 0 10px 0; padding-left: 10px;">${box}${renderedTask}</p>`;
+    }
+
     const cleanText = rawListLine.replace(/^([-*]|\d+\.)\s+/, '');
-    const rendered = renderInlineMarkdown(cleanText, currentTheme.primaryAccent, footnotes);
+    const rendered = renderInlineMarkdown(
+      cleanText,
+      currentTheme.primaryAccent,
+      footnotes,
+      citeLinks,
+      highlightBg
+    );
     const numPrefixMatch = /^(\d+\.)\s+/.exec(rawListLine);
 
     if (layoutFormat === 'card-digest') {
@@ -794,15 +1305,16 @@ export function generateWeChatInlineHtml(
     return `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily}; margin: 0 0 10px 0; padding-left: 10px;"><span style="color: ${currentTheme.primaryAccent}; font-weight: bold; margin-right: 7px;">${bullet}</span>${rendered}</p>`;
   };
 
-  const renderCodeHtml = (codeText: string): string => {
-    if (layoutFormat === 'tech-doc') {
+  const renderCodeHtml = (codeText: string, lang?: string): string => {
+    const langLabel = escapeHtml((lang || 'CODE').toUpperCase());
+    if (useMacCode) {
       return `
         <section style="margin: 20px 0; border-radius: 8px; overflow: hidden; background-color: #18181B; border: 1px solid #27272A;">
           <div style="padding: 8px 12px; background-color: #27272A; font-size: 11px; color: #A1A1AA; font-family: Menlo, Monaco, Consolas, monospace; letter-spacing: 1px;">
             <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background-color: #FF5F56; margin-right: 5px;"></span>
             <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background-color: #FFBD2E; margin-right: 5px;"></span>
             <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background-color: #27C93F; margin-right: 10px;"></span>
-            CODE
+            ${langLabel}
           </div>
           <pre style="background-color: #18181B; color: #F4F4F5; padding: 14px 16px; font-size: 13px; line-height: 1.65; overflow-x: auto; font-family: Menlo, Monaco, Consolas, monospace; margin: 0; white-space: pre-wrap; word-break: break-word;">${escapeHtml(codeText)}</pre>
         </section>
@@ -822,7 +1334,6 @@ export function generateWeChatInlineHtml(
     `;
   }
 
-  const blocks = parseMarkdownBlocks(draft.content || '');
   const articleIllustrations = illustrations.filter((ill) => ill.type === 'article' && ill.generatedImageUrl);
   const footnotes: FootnoteLink[] = [];
 
@@ -853,29 +1364,39 @@ export function generateWeChatInlineHtml(
     insertionMap.set(targetIdx, list);
   });
 
-  const renderIllustrationHtml = (illIdx: number) => {
-    const ill = articleIllustrations[illIdx];
-    const safeSrc = ill?.generatedImageUrl ? sanitizeImgSrc(ill.generatedImageUrl) : '';
-    if (!ill || !safeSrc) return '';
-    const figNum = String(illIdx + 1).padStart(2, '0');
-    const caption = escapeHtml(ill.sceneDescription);
+  let figureCounter = 0;
+
+  const renderImageFigureHtml = (rawUrl: string, rawCaption: string, explicitFigNum?: number): string => {
+    const safeSrc = sanitizeImgSrc(rawUrl);
+    if (!safeSrc) return '';
+    figureCounter++;
+    const figNum = String(explicitFigNum ?? figureCounter).padStart(2, '0');
+    const cleanCaption = (rawCaption || '').trim();
+    const captionEsc = escapeHtml(cleanCaption);
+    const shouldShowCap = showImageCaption && cleanCaption.length > 0;
 
     if (imageFrame === 'magazine-border') {
       return `
         <section style="margin: 26px 0; padding: 8px; border: 1px solid ${currentTheme.dividerColor}; background-color: ${currentTheme.containerBg};">
-          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${caption}" />
-          <p style="font-size: 12px; color: #666666; margin: 8px 2px 2px 2px; text-align: left; font-family: ${currentTheme.fontFamily}; line-height: 1.5;">
-            <strong style="color: ${currentTheme.primaryAccent}; font-family: Georgia, serif; margin-right: 6px;">图 ${figNum}</strong>${caption}
-          </p>
+          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${captionEsc || '正文配图'}" />
+          ${
+            showImageCaption
+              ? `<p style="font-size: 12px; color: #666666; margin: 8px 2px 2px 2px; text-align: left; font-family: ${currentTheme.fontFamily}; line-height: 1.5;"><strong style="color: ${currentTheme.primaryAccent}; font-family: Georgia, serif; margin-right: 6px;">图 ${figNum}</strong>${captionEsc}</p>`
+              : ''
+          }
         </section>
       `;
     }
 
     if (imageFrame === 'polaroid') {
       return `
-        <section style="margin: 28px auto; max-width: 96%; padding: 10px 10px 20px 10px; background-color: #FFFFFF; border: 1px solid #E5E7EB; box-shadow: 0 4px 14px rgba(0,0,0,0.06); text-align: center;">
-          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${caption}" />
-          <p style="font-size: 12px; color: #78716C; margin: 12px 6px 0 6px; font-style: italic; font-family: ${currentTheme.fontFamily}; line-height: 1.5;">${caption}</p>
+        <section style="margin: 28px auto; max-width: 96%; padding: 10px 10px ${shouldShowCap ? '20px' : '10px'} 10px; background-color: #FFFFFF; border: 1px solid #E5E7EB; box-shadow: 0 4px 14px rgba(0,0,0,0.06); text-align: center;">
+          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${captionEsc || '正文配图'}" />
+          ${
+            shouldShowCap
+              ? `<p style="font-size: 12px; color: #78716C; margin: 12px 6px 0 6px; font-style: italic; font-family: ${currentTheme.fontFamily}; line-height: 1.5;">${captionEsc}</p>`
+              : ''
+          }
         </section>
       `;
     }
@@ -883,18 +1404,32 @@ export function generateWeChatInlineHtml(
     if (imageFrame === 'soft-shadow') {
       return `
         <section style="margin: 26px 0; border-radius: 10px; overflow: hidden; border: 1px solid ${currentTheme.dividerColor}; box-shadow: 0 3px 10px rgba(0,0,0,0.05); background-color: ${currentTheme.quoteBg};">
-          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${caption}" />
-          <p style="font-size: 12px; color: #666666; margin: 0; padding: 9px 12px; text-align: center; font-family: ${currentTheme.fontFamily}; line-height: 1.5;">${caption}</p>
+          <img src="${safeSrc}" style="max-width: 100%; width: 100%; display: block; margin: 0 auto;" alt="${captionEsc || '正文配图'}" />
+          ${
+            shouldShowCap
+              ? `<p style="font-size: 12px; color: #666666; margin: 0; padding: 9px 12px; text-align: center; font-family: ${currentTheme.fontFamily}; line-height: 1.5;">${captionEsc}</p>`
+              : ''
+          }
         </section>
       `;
     }
 
     return `
       <div style="margin: 24px 0; text-align: center;">
-        <img src="${safeSrc}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${caption}" />
-        <p style="font-size: 12px; color: #888888; margin-top: 8px; font-family: ${currentTheme.fontFamily};">${caption}</p>
+        <img src="${safeSrc}" style="max-width: 100%; width: 100%; border-radius: 6px; display: block; margin: 0 auto;" alt="${captionEsc || '正文配图'}" />
+        ${
+          shouldShowCap
+            ? `<p style="font-size: 12px; color: #888888; margin-top: 8px; font-family: ${currentTheme.fontFamily};">${captionEsc}</p>`
+            : ''
+        }
       </div>
     `;
+  };
+
+  const renderIllustrationHtml = (illIdx: number) => {
+    const ill = articleIllustrations[illIdx];
+    if (!ill?.generatedImageUrl) return '';
+    return renderImageFigureHtml(ill.generatedImageUrl, ill.sceneDescription, illIdx + 1);
   };
 
   let headingCounter = 0;
@@ -904,20 +1439,31 @@ export function generateWeChatInlineHtml(
       let blockHtml = '';
       if (block.type === 'image_slot' && block.slotIndex !== undefined) {
         blockHtml = renderIllustrationHtml(block.slotIndex);
+      } else if (block.type === 'image' && block.url) {
+        blockHtml = renderImageFigureHtml(block.url, block.text);
       } else if (block.type === 'hr') {
         blockHtml =
           dividerHtml ||
           `<div style="text-align: center; margin: 24px auto; width: 60px; height: 1px; background-color: ${currentTheme.dividerColor};"></div>`;
       } else if (block.type === 'code') {
-        blockHtml = renderCodeHtml(block.text);
+        blockHtml = renderCodeHtml(block.text, block.lang);
       } else if (block.type === 'heading') {
-        headingCounter++;
+        const effectiveIsPrimary =
+          !hasExplicitH2 ? (block.level || 3) <= 3 : (block.level || 2) <= 2;
+        if (effectiveIsPrimary) headingCounter++;
         blockHtml = renderHeadingHtml(
-          renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes),
-          headingCounter
+          renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg),
+          headingCounter || 1,
+          block.level || 2
+        );
+      } else if (block.type === 'callout' && block.calloutType) {
+        blockHtml = renderCalloutHtml(
+          block.calloutType,
+          block.calloutTitle || CALLOUT_DEFAULTS[block.calloutType].label,
+          block.text
         );
       } else if (block.type === 'quote') {
-        blockHtml = renderQuoteHtml(renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes));
+        blockHtml = renderQuoteHtml(block.text);
       } else if (block.type === 'list') {
         blockHtml = renderListHtml(block.text);
       } else if (block.type === 'table' && block.rows && block.rows.length > 0) {
@@ -925,7 +1471,7 @@ export function generateWeChatInlineHtml(
         const thead = `<tr>${headerRow
           .map(
             (cell) =>
-              `<th style="border: 1px solid ${currentTheme.dividerColor}; background-color: ${currentTheme.quoteBg}; padding: 8px 10px; text-align: left; font-size: 13px; font-weight: bold; color: ${currentTheme.textColor};">${renderInlineMarkdown(cell, currentTheme.primaryAccent, footnotes)}</th>`
+              `<th style="border: 1px solid ${currentTheme.dividerColor}; background-color: ${currentTheme.quoteBg}; padding: 8px 10px; text-align: left; font-size: 13px; font-weight: bold; color: ${currentTheme.textColor};">${renderInlineMarkdown(cell, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)}</th>`
           )
           .join('')}</tr>`;
         const tbody = bodyRows
@@ -934,7 +1480,7 @@ export function generateWeChatInlineHtml(
               `<tr>${row
                 .map(
                   (cell) =>
-                    `<td style="border: 1px solid ${currentTheme.dividerColor}; padding: 8px 10px; font-size: 13px; color: ${currentTheme.textColor};">${renderInlineMarkdown(cell, currentTheme.primaryAccent, footnotes)}</td>`
+                    `<td style="border: 1px solid ${currentTheme.dividerColor}; padding: 8px 10px; font-size: 13px; color: ${currentTheme.textColor};">${renderInlineMarkdown(cell, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)}</td>`
                 )
                 .join('')}</tr>`
           )
@@ -943,7 +1489,7 @@ export function generateWeChatInlineHtml(
       } else {
         const indentStyle = settings.indent ? 'text-indent: 2em;' : 'text-indent: 0;';
         const paraBottom = layoutFormat === 'minimal-journal' ? '20px' : '16px';
-        blockHtml = `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily}; text-align: justify; letter-spacing: 0.5px; margin: 0 0 ${paraBottom} 0; ${indentStyle}">${renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes)}</p>`;
+        blockHtml = `<p style="font-size: ${settings.fontSize}; line-height: ${settings.lineHeight}; color: ${currentTheme.textColor}; font-family: ${currentTheme.fontFamily}; text-align: ${textAlign}; letter-spacing: 0.5px; margin: 0 0 ${paraBottom} 0; ${indentStyle}">${renderInlineMarkdown(block.text, currentTheme.primaryAccent, footnotes, citeLinks, highlightBg)}</p>`;
       }
 
       const autoIlls = insertionMap.get(bIdx);
@@ -1010,6 +1556,15 @@ export function generateWeChatInlineHtml(
     const authorEsc = escapeHtml(settings.authorName || '老陈');
     const accountEsc = escapeHtml(settings.accountName || '市井小说家');
 
+    if (layoutFormat === 'doocs-classic' || layoutFormat === 'doocs-grace') {
+      return `
+        <section style="margin-bottom: 20px; padding: 8px 12px; background-color: ${currentTheme.quoteBg}; border-radius: 6px; font-size: 12px; color: #666666; display: flex; justify-content: space-between; align-items: center;">
+          <span style="color: ${currentTheme.primaryAccent}; font-weight: 600;">${accountEsc}</span>
+          <span>约 ${wordCount} 字 · 阅读约 ${readMin} 分钟</span>
+        </section>
+      `;
+    }
+
     if (layoutFormat === 'newspaper-column') {
       return `
         <section style="margin-bottom: 20px; border-top: 2px solid ${currentTheme.primaryAccent}; border-bottom: 1px solid ${currentTheme.dividerColor}; padding: 8px 0; font-size: 12px; color: #666666; display: flex; justify-content: space-between; align-items: center;">
@@ -1046,7 +1601,7 @@ export function generateWeChatInlineHtml(
       `;
     }
 
-    // numbered-magazine or classic-book with showHeaderMeta
+    // numbered-magazine, doocs-simple, or classic-book with showHeaderMeta
     return `
       <section style="margin-bottom: 20px; padding-bottom: 10px; border-bottom: 1px solid ${currentTheme.dividerColor}; font-size: 12px; color: #78716C; display: flex; justify-content: space-between;">
         <span style="color: ${currentTheme.primaryAccent}; font-weight: 600;">${accountEsc}</span>

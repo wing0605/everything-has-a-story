@@ -5,6 +5,14 @@ export interface SensitiveHit {
   count: number;
 }
 
+export const WECHAT_OFFICIAL_LIMITS = {
+  titleMax: 64,
+  titleRecommended: 32,
+  authorMax: 16,
+  digestMax: 120,
+  contentMax: 20000,
+} as const;
+
 export interface WeChatLimitCheck {
   titleLength: number;
   titleOk: boolean;
@@ -123,12 +131,12 @@ export function checkWeChatHardLimits(params: {
 
   return {
     titleLength,
-    titleOk: titleLength > 0 && titleLength <= 32,
+    titleOk: titleLength > 0 && titleLength <= WECHAT_OFFICIAL_LIMITS.titleMax,
     authorLength,
-    authorOk: authorLength <= 16,
+    authorOk: authorLength <= WECHAT_OFFICIAL_LIMITS.authorMax,
     digestLength,
-    digestOk: digestLength <= 120,
+    digestOk: digestLength <= WECHAT_OFFICIAL_LIMITS.digestMax,
     contentLength,
-    contentOk: contentLength > 0 && contentLength <= 20000,
+    contentOk: contentLength > 0 && contentLength <= WECHAT_OFFICIAL_LIMITS.contentMax,
   };
 }

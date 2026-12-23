@@ -552,7 +552,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
       return;
     }
     if (!title || !limitCheck.titleOk) {
-      setPushError({ message: '文章标题不能为空且不能超过 32 字。' });
+      setPushError({ message: '文章标题不能为空且不能超过 64 字。' });
       return;
     }
     if (!coverItem?.generatedImageUrl) {
@@ -586,7 +586,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title.slice(0, 32),
+          title: title.slice(0, 64),
           author: author.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
@@ -671,7 +671,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
     setScheduleCreatedNotice(null);
 
     if (!title || !limitCheck.titleOk) {
-      setPushError({ message: '文章标题不能为空且不能超过 32 字。' });
+      setPushError({ message: '文章标题不能为空且不能超过 64 字。' });
       return;
     }
     if (!coverItem?.generatedImageUrl) {
@@ -705,7 +705,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
         body: JSON.stringify({
           projectId: currentProject.id,
           scheduledAtMs: parsedMs,
-          title: title.slice(0, 32),
+          title: title.slice(0, 64),
           author: author.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
@@ -1143,7 +1143,7 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
                           : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {limitCheck.titleLength} / 32
+                      {limitCheck.titleLength} / 64
                     </div>
                   </div>
                   <div className="rounded-lg border border-stone-200 dark:border-stone-800 p-2.5 bg-white dark:bg-stone-900">
