@@ -47,6 +47,7 @@ import {
   isValidLocalStoryId,
   mergeStoryListsServer,
   saveDataUrlToLocalDisk,
+  cacheRemoteImageToLocalDisk,
   offloadProjectImages,
 } from './server/services/localDb.js';
 import { registerGitSyncRoutes } from './server/services/gitSync.js';
@@ -940,6 +941,28 @@ ${(storyContent || '').slice(0, 1500)}
   }
 });
 
+async function persistGeneratedImage(
+  rawImageUrl: string,
+  signal?: AbortSignal,
+  onProgressMsg?: (message: string) => void
+): Promise<string> {
+  if (rawImageUrl.startsWith('data:image/')) {
+    onProgressMsg?.('图片已生成，正在写入本地缓存…');
+    try {
+      return await saveDataUrlToLocalDisk(rawImageUrl, 'ai');
+    } catch (err) {
+      console.warn('[image-gen] saveDataUrlToLocalDisk failed, returning inline data URI fallback:', err);
+      return rawImageUrl;
+    }
+  }
+  if (/^https?:\/\//i.test(rawImageUrl)) {
+    onProgressMsg?.('图片已生成，正在自动下载并转存到本地防失效…');
+    const cached = await cacheRemoteImageToLocalDisk(rawImageUrl, 'ai', signal);
+    if (cached) return cached;
+  }
+  return rawImageUrl;
+}
+
 app.post('/api/generate-image-ai', async (req: Request, res: Response) => {
   const { promptEn, promptZh, aspectRatio, apiConfig } = req.body as {
     promptEn?: string;
@@ -967,9 +990,7 @@ app.post('/api/generate-image-ai', async (req: Request, res: Response) => {
       signal: controller.signal,
     });
     if (controller.signal.aborted || res.writableEnded) return;
-    const finalUrl = rawImageUrl.startsWith('data:image/')
-      ? await saveDataUrlToLocalDisk(rawImageUrl, 'ai')
-      : rawImageUrl;
+    const finalUrl = await persistGeneratedImage(rawImageUrl, controller.signal);
     if (res.writableEnded) return;
     return res.json({ success: true, imageUrl: finalUrl });
   } catch (error: any) {
@@ -1051,15 +1072,13 @@ app.post('/api/generate-image-ai-stream', async (req: Request, res: Response) =>
 
     if (controller.signal.aborted || res.writableEnded) return;
 
-    let finalUrl = rawImageUrl;
-    if (rawImageUrl.startsWith('data:image/')) {
+    const finalUrl = await persistGeneratedImage(rawImageUrl, controller.signal, (msg) => {
       sendEvent({
         type: 'progress',
         stage: 'saving',
-        message: '图片已生成，正在写入本地缓存…',
+        message: msg,
       });
-      finalUrl = await saveDataUrlToLocalDisk(rawImageUrl, 'ai');
-    }
+    });
 
     if (controller.signal.aborted || res.writableEnded) return;
     sendEvent({

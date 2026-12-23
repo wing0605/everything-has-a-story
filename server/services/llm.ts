@@ -1201,11 +1201,32 @@ function detectTextOnlyProviderName(baseUrl: string): string | null {
   return null;
 }
 
+function normalizeBase64Image(raw: string, fallbackMime = 'image/png'): string | null {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return null;
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(cleaned)) {
+    const idx = cleaned.indexOf(',');
+    const header = cleaned.slice(0, idx + 1).toLowerCase();
+    const body = cleaned.slice(idx + 1).replace(/\s+/g, '');
+    if (body.length < 4) return null;
+    if (!/^data:image\/(png|jpeg|jpg|webp|gif|bmp|avif);base64,$/i.test(header)) return null;
+    return `${header}${body}`;
+  }
+  const b64Body = cleaned.replace(/\s+/g, '');
+  if (b64Body.length < 4 || !/^[A-Za-z0-9+/=]+$/.test(b64Body)) return null;
+  let mime = fallbackMime;
+  if (b64Body.startsWith('iVBORw0KGgo')) mime = 'image/png';
+  else if (b64Body.startsWith('/9j/')) mime = 'image/jpeg';
+  else if (b64Body.startsWith('UklGR')) mime = 'image/webp';
+  else if (b64Body.startsWith('R0lGOD')) mime = 'image/gif';
+  return `data:${mime};base64,${b64Body}`;
+}
+
 function isSafeImageResultUrl(raw: string): string | null {
-  const trimmed = (raw || '').trim();
+  const trimmed = (raw || '').trim().replace(/^<|>$/g, '');
   if (!trimmed) return null;
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
-    return trimmed.replace(/\s+/g, '');
+  if (/^data:image\//i.test(trimmed)) {
+    return normalizeBase64Image(trimmed);
   }
   try {
     const u = new URL(trimmed);
@@ -1218,20 +1239,108 @@ function isSafeImageResultUrl(raw: string): string | null {
   return null;
 }
 
+function extractImageFromText(rawText: string): string | null {
+  if (!rawText) return null;
+  let textToScan = rawText;
+
+  // 0. If relay returned SSE stream frames (`data: {...}`) even when stream:false was sent, reassemble delta content
+  if (/(?:^|\n)\s*data:\s*\{/.test(rawText)) {
+    let assembled = '';
+    const sseLines = rawText.split('\n');
+    for (const rawLine of sseLines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(payload);
+        const directFromChunk = extractImageFromChatCompletion(chunk) || extractImageFromGeminiResponse(chunk);
+        if (directFromChunk) return directFromChunk;
+        const delta = chunk?.choices?.[0]?.delta;
+        if (delta) {
+          if (Array.isArray(delta.images)) {
+            const fromDeltaImgs = extractImageFromChatCompletion({ choices: [{ message: { images: delta.images } }] });
+            if (fromDeltaImgs) return fromDeltaImgs;
+          }
+          if (typeof delta.content === 'string') assembled += delta.content;
+          else if (Array.isArray(delta.content)) {
+            const fromDeltaArr = extractImageFromChatCompletion({ choices: [{ message: { content: delta.content } }] });
+            if (fromDeltaArr) return fromDeltaArr;
+          }
+          if (typeof delta.reasoning_content === 'string') assembled += '\n' + delta.reasoning_content;
+        }
+      } catch {
+        // ignore partial SSE JSON line
+      }
+    }
+    if (assembled.trim()) {
+      textToScan = assembled;
+    }
+  }
+
+  // 1. Markdown image syntax `![alt](url-or-data-uri)` (supports whitespace inside base64 data URI)
+  const mdDataUriMatches = textToScan.matchAll(/!\[[^\]]*\]\(\s*(data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+?)\s*\)/gi);
+  for (const m of mdDataUriMatches) {
+    const safe = isSafeImageResultUrl(m[1]);
+    if (safe) return safe;
+  }
+  const mdMatches = textToScan.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g);
+  for (const m of mdMatches) {
+    const safe = isSafeImageResultUrl(m[1]);
+    if (safe) return safe;
+  }
+
+  // 2. HTML `<img ... src="...">`
+  const htmlImgMatches = textToScan.matchAll(/<img[^>]+src=["']([^"']+)["']/gi);
+  for (const m of htmlImgMatches) {
+    const safe = isSafeImageResultUrl(m[1]);
+    if (safe) return safe;
+  }
+
+  // 3. Inline base64 data URI (allowing MIME line breaks inside base64 payload)
+  const dataUriMatch = textToScan.match(/data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif);base64,[A-Za-z0-9+/=\s]{32,}/i);
+  if (dataUriMatch) {
+    const safe = normalizeBase64Image(dataUriMatch[0]);
+    if (safe) return safe;
+  }
+
+  // 4. Direct HTTP(S) image link inside reply text
+  const unescaped = textToScan.replace(/\\\//g, '/');
+  const urlMatches = Array.from(unescaped.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)).map((m) =>
+    m[0].replace(/[.,;!?`]+$/, '')
+  );
+  const preferredUrl =
+    urlMatches.find((u) => /\.(png|jpe?g|webp|gif|avif|bmp)(?:[?#]|$)/i.test(u)) ||
+    urlMatches.find((u) => /(oaidalle|blob\.core|images|img|file|cdn|oss|cos|r2\.dev|storage|filesystem|media|pic|download)/i.test(u)) ||
+    urlMatches[0];
+  if (preferredUrl) {
+    return isSafeImageResultUrl(preferredUrl);
+  }
+
+  return null;
+}
+
 export function extractImageFromChatCompletion(data: any): string | null {
-  const msg = data?.choices?.[0]?.message;
+  const choice = data?.choices?.[0];
+  const msg = choice?.message || choice?.delta;
   if (!msg) return null;
 
   // 1. OpenRouter / NewAPI `message.images` array
   if (Array.isArray(msg.images)) {
     for (const img of msg.images) {
-      const urlCandidate = img?.image_url?.url || img?.url;
-      if (typeof urlCandidate === 'string') {
+      if (typeof img === 'string') {
+        const safe = isSafeImageResultUrl(img) || normalizeBase64Image(img);
+        if (safe) return safe;
+      }
+      const urlCandidate = img?.image_url?.url || (typeof img?.image_url === 'string' ? img.image_url : '') || img?.url;
+      if (typeof urlCandidate === 'string' && urlCandidate) {
         const safe = isSafeImageResultUrl(urlCandidate);
         if (safe) return safe;
       }
-      if (typeof img?.b64_json === 'string' && img.b64_json.trim()) {
-        return `data:image/png;base64,${img.b64_json.trim()}`;
+      const b64Candidate = img?.b64_json || img?.base64 || img?.data;
+      if (typeof b64Candidate === 'string' && b64Candidate.trim()) {
+        const safe = normalizeBase64Image(b64Candidate);
+        if (safe) return safe;
       }
     }
   }
@@ -1241,20 +1350,29 @@ export function extractImageFromChatCompletion(data: any): string | null {
   if (Array.isArray(msg.content)) {
     for (const part of msg.content) {
       if (!part) continue;
+      if (typeof part === 'string') {
+        textToScan += '\n' + part;
+        continue;
+      }
       const urlCandidate =
         part?.image_url?.url ||
         (typeof part?.image_url === 'string' ? part.image_url : '') ||
-        (part?.type === 'image' ? part?.url : '');
+        (typeof part?.image === 'string' ? part.image : part?.image?.url || '') ||
+        (part?.type === 'image' || part?.type === 'output_image' ? part?.url || part?.image_url : '');
       if (urlCandidate) {
         const safe = isSafeImageResultUrl(urlCandidate);
         if (safe) return safe;
       }
-      const inline = part?.inline_data || part?.inlineData;
+      const inline = part?.inline_data || part?.inlineData || part?.source;
       if (inline?.data) {
-        const mime = inline.mime_type || inline.mimeType || 'image/png';
-        if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
-          return `data:${mime};base64,${String(inline.data).replace(/\s+/g, '')}`;
-        }
+        const mime = inline.mime_type || inline.mimeType || inline.media_type || 'image/png';
+        const safe = normalizeBase64Image(String(inline.data), mime);
+        if (safe) return safe;
+      }
+      const b64Direct = part?.b64_json || part?.base64;
+      if (typeof b64Direct === 'string' && b64Direct.trim()) {
+        const safe = normalizeBase64Image(b64Direct);
+        if (safe) return safe;
       }
       if (typeof part?.text === 'string') {
         textToScan += '\n' + part.text;
@@ -1264,49 +1382,183 @@ export function extractImageFromChatCompletion(data: any): string | null {
     textToScan = msg.content;
   }
 
+  if (typeof msg.reasoning_content === 'string' && msg.reasoning_content) {
+    textToScan += '\n' + msg.reasoning_content;
+  }
+
   if (!textToScan) return null;
-
-  // 3. Markdown image syntax `![alt](url-or-data-uri)`
-  const mdMatches = textToScan.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g);
-  for (const m of mdMatches) {
-    const safe = isSafeImageResultUrl(m[1]);
-    if (safe) return safe;
-  }
-
-  // 4. Inline base64 data URI
-  const dataUriMatch = textToScan.match(/data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]{32,}/i);
-  if (dataUriMatch) {
-    return dataUriMatch[0];
-  }
-
-  // 5. Direct HTTP(S) image link inside reply text
-  const urlMatches = Array.from(textToScan.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)).map((m) =>
-    m[0].replace(/[.,;!?]+$/, '')
-  );
-  const preferredUrl =
-    urlMatches.find((u) => /\.(png|jpe?g|webp|gif)(?:[?#]|$)/i.test(u)) ||
-    urlMatches.find((u) => /(oaidalle|blob\.core|images|img|file|cdn|oss|cos|r2\.dev|storage)/i.test(u)) ||
-    urlMatches[0];
-  if (preferredUrl) {
-    return isSafeImageResultUrl(preferredUrl);
-  }
-
-  return null;
+  return extractImageFromText(textToScan);
 }
 
 export function extractImageFromGeminiResponse(data: any): string | null {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return null;
-  for (const part of parts) {
-    const inline = part?.inlineData || part?.inline_data;
-    if (inline?.data) {
-      const mime = inline.mimeType || inline.mime_type || 'image/jpeg';
-      if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
-        return `data:${mime};base64,${String(inline.data).replace(/\s+/g, '')}`;
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+  for (const cand of candidates) {
+    const parts = cand?.content?.parts;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline?.data) {
+        const mime = inline.mimeType || inline.mime_type || 'image/jpeg';
+        const safe = normalizeBase64Image(String(inline.data), mime);
+        if (safe) return safe;
+      }
+      const fileUri = part?.fileData?.fileUri || part?.file_data?.file_uri;
+      if (typeof fileUri === 'string') {
+        const safe = isSafeImageResultUrl(fileUri);
+        if (safe) return safe;
+      }
+      if (typeof part?.text === 'string') {
+        const fromText = extractImageFromText(part.text);
+        if (fromText) return fromText;
       }
     }
   }
   return null;
+}
+
+export function extractImageFromAnyPayload(data: any, rawText?: string): string | null {
+  if (data && typeof data === 'object') {
+    // 1. OpenAI / Relay `data` array or object
+    const dataList = Array.isArray(data.data) ? data.data : data.data && typeof data.data === 'object' ? [data.data] : [];
+    for (const item of dataList) {
+      if (typeof item === 'string') {
+        const safe = isSafeImageResultUrl(item) || normalizeBase64Image(item);
+        if (safe) return safe;
+      }
+      if (!item || typeof item !== 'object') continue;
+      const b64 = item.b64_json || item.base64 || item.b64 || item.image_base64;
+      if (typeof b64 === 'string') {
+        const safe = normalizeBase64Image(b64);
+        if (safe) return safe;
+      }
+      const url = item.url || item.image_url?.url || (typeof item.image_url === 'string' ? item.image_url : '') || item.image;
+      if (typeof url === 'string') {
+        const safe = isSafeImageResultUrl(url) || normalizeBase64Image(url);
+        if (safe) return safe;
+      }
+    }
+
+    // 2. SiliconFlow / Flux / BFL `images` array
+    if (Array.isArray(data.images)) {
+      for (const item of data.images) {
+        if (typeof item === 'string') {
+          const safe = isSafeImageResultUrl(item) || normalizeBase64Image(item);
+          if (safe) return safe;
+        }
+        if (!item || typeof item !== 'object') continue;
+        const b64 = item.b64_json || item.base64 || item.data;
+        if (typeof b64 === 'string') {
+          const safe = normalizeBase64Image(b64);
+          if (safe) return safe;
+        }
+        const url = item.url || item.image_url?.url || (typeof item.image_url === 'string' ? item.image_url : '') || item.image;
+        if (typeof url === 'string') {
+          const safe = isSafeImageResultUrl(url) || normalizeBase64Image(url);
+          if (safe) return safe;
+        }
+      }
+    }
+
+    // 3. DashScope / Wanx `output.results` or `output.choices`
+    if (Array.isArray(data.output?.results)) {
+      for (const item of data.output.results) {
+        const url = item?.url || item?.image_url || item?.image;
+        if (typeof url === 'string') {
+          const safe = isSafeImageResultUrl(url);
+          if (safe) return safe;
+        }
+      }
+    }
+    if (Array.isArray(data.output?.choices)) {
+      const fromOutputChoices = extractImageFromChatCompletion({ choices: data.output.choices });
+      if (fromOutputChoices) return fromOutputChoices;
+    }
+
+    // 4. OpenAI Chat Completions & Gemini Candidates
+    const fromChat = extractImageFromChatCompletion(data);
+    if (fromChat) return fromChat;
+
+    const fromGemini = extractImageFromGeminiResponse(data);
+    if (fromGemini) return fromGemini;
+
+    // 5. Top-level or `result` direct fields
+    const directCandidates = [
+      data.b64_json,
+      data.base64,
+      data.url,
+      data.image_url,
+      data.imageUrl,
+      data.image,
+      data.result?.b64_json,
+      data.result?.url,
+      data.result?.image_url,
+      data.result?.image,
+    ];
+    for (const c of directCandidates) {
+      if (typeof c === 'string') {
+        const safe = isSafeImageResultUrl(c) || normalizeBase64Image(c);
+        if (safe) return safe;
+      }
+    }
+  }
+
+  // 6. Fallback: scan raw text (covers SSE streams returned despite stream:false, raw markdown, raw URLs)
+  if (rawText) {
+    return extractImageFromText(rawText);
+  }
+  return null;
+}
+
+async function readImageOrJsonResponse(
+  res: globalThis.Response
+): Promise<
+  | { kind: 'binary_image'; dataUrl: string }
+  | { kind: 'json'; data: any; rawText: string }
+  | { kind: 'text'; rawText: string; isHtml: boolean }
+> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.ok && /^image\/(png|jpeg|jpg|webp|gif|bmp|avif)/i.test(ct)) {
+    const mime = ct.split(';')[0].trim();
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > 0) {
+      return { kind: 'binary_image', dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
+    }
+  }
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  const isHtml =
+    /^<!doctype\s+html/i.test(trimmed) ||
+    /^<html[\s>]/i.test(trimmed) ||
+    ct.includes('text/html');
+  if (!trimmed) {
+    return { kind: 'text', rawText: '', isHtml };
+  }
+  try {
+    return { kind: 'json', data: JSON.parse(trimmed), rawText };
+  } catch {
+    return { kind: 'text', rawText, isHtml };
+  }
+}
+
+function summarizeUnparsedHttp200(data: any, rawText: string): string {
+  if (data && typeof data === 'object') {
+    const keys = Object.keys(data).slice(0, 6).join(', ');
+    const msgPreview =
+      typeof data?.choices?.[0]?.message?.content === 'string'
+        ? data.choices[0].message.content.slice(0, 90)
+        : typeof data?.error?.message === 'string'
+        ? data.error.message.slice(0, 90)
+        : typeof data?.message === 'string'
+        ? data.message.slice(0, 90)
+        : '';
+    return msgPreview
+      ? `接口已返回 200（字段：${keys}），内容预览：「${msgPreview}」`
+      : `接口已返回 200 但未识别到图片字段（返回字段：${keys || '空对象'}）`;
+  }
+  const snippet = (rawText || '').replace(/\s+/g, ' ').slice(0, 100);
+  return snippet
+    ? `接口已返回 200 但响应不是标准图片格式（片段：${snippet}）`
+    : '接口已返回 200 但响应内容为空';
 }
 
 function buildRelayCandidates(
@@ -1535,8 +1787,9 @@ export async function generateImageUnified(opts: {
     ? opts.aspectRatio!
     : '16:9';
   const finalPrompt = opts.promptEn || opts.promptZh || 'A peaceful cinematic documentary scene';
-  // Image generation models typically take 10–45s; enforce a sane per-attempt ceiling (default 75s) so hung relays never freeze forever
-  const perAttemptTimeoutMs = Math.min(Math.max(Number(cfg.timeoutMs) || 75_000, 15_000), 180_000);
+  // Image generation models (especially gpt-4o-image / flux-pro / nano-banana) can take 20–100s;
+  // default to 120s so we don't cut off an already-billed generation early while still never hanging forever.
+  const perAttemptTimeoutMs = Math.min(Math.max(Number(cfg.timeoutMs) || 120_000, 20_000), 240_000);
   const timeoutSec = Math.round(perAttemptTimeoutMs / 1000);
 
   const plan = resolveImageGenerationPlan(cfg);
@@ -1554,18 +1807,28 @@ export async function generateImageUnified(opts: {
   }
 
   // OpenAI-compatible & Third-Party Relay image engine:
-  // Supports /v1/images/generations, /v1/chat/completions (multimodal & markdown image relays), and Gemini HTTP relays
+  // Supports /v1/images/generations, /v1/chat/completions (multimodal, SSE & markdown relays), and Gemini HTTP relays
   if (plan.mode === 'openai_compat') {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (plan.apiKey) headers['Authorization'] = `Bearer ${plan.apiKey}`;
 
-    const openaiSizeMap: Record<string, string> = {
-      '16:9': '1792x1024',
-      '4:3': '1024x1024',
-      '1:1': '1024x1024',
-      '3:4': '1024x1792',
-      '9:16': '1024x1792',
-    };
+    const imageModel = plan.model || 'dall-e-3';
+    const isGptImageModel = /^gpt-image/i.test(imageModel);
+    const openaiSizeMap: Record<string, string> = isGptImageModel
+      ? {
+          '16:9': '1536x1024',
+          '4:3': '1536x1024',
+          '1:1': '1024x1024',
+          '3:4': '1024x1536',
+          '9:16': '1024x1536',
+        }
+      : {
+          '16:9': '1792x1024',
+          '4:3': '1024x1024',
+          '1:1': '1024x1024',
+          '3:4': '1024x1792',
+          '9:16': '1024x1792',
+        };
     const siliconFlowSizeMap: Record<string, string> = {
       '16:9': '1024x576',
       '4:3': '1024x768',
@@ -1574,12 +1837,14 @@ export async function generateImageUnified(opts: {
       '9:16': '576x1024',
     };
 
-    const imageModel = plan.model || 'dall-e-3';
     const triedUrls: string[] = [];
     let lastStatus = 0;
     let lastErrDetail = '';
     let lastWasHtml = false;
     let attemptCount = 0;
+    // Prevent double-billing: once an upstream returns HTTP 200 (billed) or times out in-flight (possibly billed),
+    // do NOT silently fire another billing protocol.
+    let stopFallback = false;
 
     emitProgress({
       stage: 'init',
@@ -1626,12 +1891,12 @@ export async function generateImageUnified(opts: {
           message: `正在请求标准生图接口：${shortEndpoint}（等待模型绘制出图…）`,
         });
 
-        const buildPayload = (includeResponseFormat: boolean) => {
+        const buildPayload = (includeResponseFormat: boolean, forceSquareSize = false) => {
           if (isSiliconFlow) {
             return {
               model: imageModel,
               prompt: finalPrompt,
-              image_size: siliconFlowSizeMap[validRatio] || '1024x1024',
+              image_size: forceSquareSize ? '1024x1024' : siliconFlowSizeMap[validRatio] || '1024x1024',
               batch_size: 1,
             };
           }
@@ -1639,8 +1904,8 @@ export async function generateImageUnified(opts: {
             model: imageModel,
             prompt: finalPrompt,
             n: 1,
-            size: openaiSizeMap[validRatio] || '1024x1024',
-            ...(includeResponseFormat ? { response_format: 'b64_json' } : {}),
+            size: forceSquareSize ? '1024x1024' : openaiSizeMap[validRatio] || '1024x1024',
+            ...(includeResponseFormat && !isGptImageModel ? { response_format: 'b64_json' } : {}),
           };
         };
 
@@ -1650,59 +1915,80 @@ export async function generateImageUnified(opts: {
             method: 'POST',
             headers,
             signal: scope.signal,
-            body: JSON.stringify(buildPayload(true)),
+            body: JSON.stringify(buildPayload(true, false)),
           });
-          let imgParsed = await parseJsonBodySafe(imgRes);
+          let parsedRes = await readImageOrJsonResponse(imgRes);
 
-          if (
-            !isSiliconFlow &&
-            imgRes.status === 400 &&
-            /response_format|b64_json/i.test(imgParsed.ok ? JSON.stringify(imgParsed.data) : imgParsed.rawText)
-          ) {
-            emitProgress({
-              stage: 'request',
-              endpoint: shortEndpoint,
-              model: imageModel,
-              attempt: attemptCount,
-              message: `接口不支持 b64_json 参数，正在自动切换默认返回格式重试…`,
-            });
-            imgRes = await fetch(endpoint, {
-              method: 'POST',
-              headers,
-              signal: scope.signal,
-              body: JSON.stringify(buildPayload(false)),
-            });
-            imgParsed = await parseJsonBodySafe(imgRes);
+          if (parsedRes.kind === 'binary_image') {
+            recordImageCall(endpoint);
+            return parsedRes.dataUrl;
+          }
+
+          if (!isSiliconFlow && imgRes.status === 400) {
+            const errBodyText = parsedRes.kind === 'json' ? JSON.stringify(parsedRes.data) : parsedRes.rawText;
+            const badFormat = /response_format|b64_json/i.test(errBodyText);
+            const badSize = /size|resolution|aspect/i.test(errBodyText);
+            if (badFormat || badSize) {
+              emitProgress({
+                stage: 'request',
+                endpoint: shortEndpoint,
+                model: imageModel,
+                attempt: attemptCount,
+                message: `接口参数不兼容（${badSize ? '尺寸' : '返回格式'}），正在自动调整参数重试…`,
+              });
+              imgRes = await fetch(endpoint, {
+                method: 'POST',
+                headers,
+                signal: scope.signal,
+                body: JSON.stringify(buildPayload(!badFormat, badSize)),
+              });
+              parsedRes = await readImageOrJsonResponse(imgRes);
+              if (parsedRes.kind === 'binary_image') {
+                recordImageCall(endpoint);
+                return parsedRes.dataUrl;
+              }
+            }
           }
 
           if (imgRes.status === 401 || imgRes.status === 403) {
+            stopFallback = true;
             throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
           }
 
-          if (imgRes.ok && imgParsed.ok) {
-            const imgJson: any = imgParsed.data;
-            const b64 = imgJson?.data?.[0]?.b64_json || imgJson?.images?.[0]?.b64_json;
-            const url = imgJson?.data?.[0]?.url || imgJson?.images?.[0]?.url;
-            if (b64 || url) {
-              recordImageCall(endpoint, imgJson?.usage);
-              return b64 ? `data:image/png;base64,${b64}` : url;
+          if (imgRes.ok) {
+            const extracted = extractImageFromAnyPayload(
+              parsedRes.kind === 'json' ? parsedRes.data : null,
+              parsedRes.rawText
+            );
+            if (extracted) {
+              recordImageCall(endpoint, parsedRes.kind === 'json' ? parsedRes.data?.usage : undefined);
+              return extracted;
             }
-            const chatExtracted = extractImageFromChatCompletion(imgJson);
-            if (chatExtracted) {
-              recordImageCall(endpoint, imgJson?.usage);
-              return chatExtracted;
+            if (parsedRes.kind === 'text' && parsedRes.isHtml) {
+              lastStatus = imgRes.status;
+              lastWasHtml = true;
+              lastErrDetail = '返回了网页 HTML';
+              continue;
             }
-            lastErrDetail = '接口返回成功但未包含图片数据字段（data/images）';
+            // HTTP 200 non-HTML means the relay processed (and likely billed) this call — do NOT double-bill!
+            stopFallback = true;
+            lastStatus = imgRes.status;
+            lastErrDetail = summarizeUnparsedHttp200(
+              parsedRes.kind === 'json' ? parsedRes.data : null,
+              parsedRes.rawText
+            );
+            console.warn('[image-gen] HTTP 200 unparsed from', shortEndpoint, lastErrDetail);
             return null;
           }
 
           lastStatus = imgRes.status;
-          lastWasHtml = !imgParsed.ok && imgParsed.isHtml;
-          lastErrDetail = imgParsed.ok
-            ? String(imgParsed.data?.error?.message || imgParsed.data?.message || JSON.stringify(imgParsed.data)).slice(0, 180)
-            : imgParsed.isHtml
-            ? '返回了网页 HTML'
-            : imgParsed.rawText.slice(0, 180);
+          lastWasHtml = parsedRes.kind === 'text' && parsedRes.isHtml;
+          lastErrDetail =
+            parsedRes.kind === 'json'
+              ? String(parsedRes.data?.error?.message || parsedRes.data?.message || JSON.stringify(parsedRes.data)).slice(0, 180)
+              : parsedRes.isHtml
+              ? '返回了网页 HTML'
+              : parsedRes.rawText.slice(0, 180);
 
           if (!lastWasHtml && imgRes.status !== 404 && imgRes.status !== 405 && imgRes.status !== 501) {
             return null;
@@ -1712,14 +1998,9 @@ export async function generateImageUnified(opts: {
             throw createUserAbortError();
           }
           if (scope.isTimedOut()) {
+            stopFallback = true;
             lastStatus = 504;
-            lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
-            emitProgress({
-              stage: 'fallback',
-              endpoint: shortEndpoint,
-              model: imageModel,
-              message: `标准生图接口超时（${timeoutSec} 秒无响应），准备检查备用协议…`,
-            });
+            lastErrDetail = `请求 ${shortEndpoint} 超时（等待 ${timeoutSec} 秒未返回，为避免重复扣费已停止自动切换，请在「接口」调大超时时间或检查中转站响应速度）`;
             return null;
           }
           lastStatus = lastStatus || 502;
@@ -1766,12 +2047,19 @@ export async function generateImageUnified(opts: {
               shouldHintModalities ? { ...baseBody, modalities: ['image', 'text'] } : baseBody
             ),
           });
-          let parsed = await parseJsonBodySafe(res);
+          let parsedRes = await readImageOrJsonResponse(res);
+
+          if (parsedRes.kind === 'binary_image') {
+            recordImageCall(endpoint);
+            return parsedRes.dataUrl;
+          }
 
           if (
             shouldHintModalities &&
             res.status === 400 &&
-            /modalities|unknown|unrecognized|invalid/i.test(parsed.ok ? JSON.stringify(parsed.data) : parsed.rawText)
+            /modalities|unknown|unrecognized|invalid/i.test(
+              parsedRes.kind === 'json' ? JSON.stringify(parsedRes.data) : parsedRes.rawText
+            )
           ) {
             emitProgress({
               stage: 'request',
@@ -1786,36 +2074,55 @@ export async function generateImageUnified(opts: {
               signal: scope.signal,
               body: JSON.stringify(baseBody),
             });
-            parsed = await parseJsonBodySafe(res);
+            parsedRes = await readImageOrJsonResponse(res);
+            if (parsedRes.kind === 'binary_image') {
+              recordImageCall(endpoint);
+              return parsedRes.dataUrl;
+            }
           }
 
           if (res.status === 401 || res.status === 403) {
+            stopFallback = true;
             throw new Error('生图接口鉴权失败（401/403），请核对中转站 API Key 是否正确或是否有该生图模型权限。');
           }
 
-          if (res.ok && parsed.ok) {
-            const extracted = extractImageFromChatCompletion(parsed.data);
+          if (res.ok) {
+            const extracted = extractImageFromAnyPayload(
+              parsedRes.kind === 'json' ? parsedRes.data : null,
+              parsedRes.rawText
+            );
             if (extracted) {
-              recordImageCall(endpoint, parsed.data?.usage);
+              recordImageCall(endpoint, parsedRes.kind === 'json' ? parsedRes.data?.usage : undefined);
               return extracted;
             }
+            if (parsedRes.kind === 'text' && parsedRes.isHtml) {
+              lastStatus = res.status;
+              lastWasHtml = true;
+              lastErrDetail = '返回了网页 HTML';
+              continue;
+            }
+            // HTTP 200 non-HTML: relay already processed & likely billed this call — stop fallback!
+            stopFallback = true;
+            lastStatus = res.status;
             const replyPreview =
-              typeof parsed.data?.choices?.[0]?.message?.content === 'string'
-                ? parsed.data.choices[0].message.content.slice(0, 100)
+              parsedRes.kind === 'json' && typeof parsedRes.data?.choices?.[0]?.message?.content === 'string'
+                ? parsedRes.data.choices[0].message.content.slice(0, 120)
                 : '';
             lastErrDetail = replyPreview
-              ? `模型仅返回了文本而未输出图片（${replyPreview}），请确认「生图模型 ID」填写的是支持出图的模型`
-              : '对话生图接口未返回可识别的图片链接或 Base64 数据';
+              ? `中转站已返回 200 但模型仅回复了文字而未输出图片（${replyPreview}），请确认模型 ID 是否支持出图`
+              : summarizeUnparsedHttp200(parsedRes.kind === 'json' ? parsedRes.data : null, parsedRes.rawText);
+            console.warn('[image-gen] HTTP 200 unparsed from chat', shortEndpoint, lastErrDetail);
             return null;
           }
 
           lastStatus = res.status;
-          lastWasHtml = !parsed.ok && parsed.isHtml;
-          lastErrDetail = parsed.ok
-            ? String(parsed.data?.error?.message || parsed.data?.message || JSON.stringify(parsed.data)).slice(0, 180)
-            : parsed.isHtml
-            ? '返回了网页 HTML'
-            : parsed.rawText.slice(0, 180);
+          lastWasHtml = parsedRes.kind === 'text' && parsedRes.isHtml;
+          lastErrDetail =
+            parsedRes.kind === 'json'
+              ? String(parsedRes.data?.error?.message || parsedRes.data?.message || JSON.stringify(parsedRes.data)).slice(0, 180)
+              : parsedRes.isHtml
+              ? '返回了网页 HTML'
+              : parsedRes.rawText.slice(0, 180);
 
           if (!lastWasHtml && res.status !== 404 && res.status !== 405 && res.status !== 501) {
             return null;
@@ -1825,14 +2132,9 @@ export async function generateImageUnified(opts: {
             throw createUserAbortError();
           }
           if (scope.isTimedOut()) {
+            stopFallback = true;
             lastStatus = 504;
-            lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
-            emitProgress({
-              stage: 'fallback',
-              endpoint: shortEndpoint,
-              model: imageModel,
-              message: `对话生图接口超时（${timeoutSec} 秒无响应）…`,
-            });
+            lastErrDetail = `请求 ${shortEndpoint} 超时（等待 ${timeoutSec} 秒未返回，为避免重复扣费已停止自动切换，请在「接口」调大超时时间或检查中转站响应速度）`;
             return null;
           }
           lastStatus = lastStatus || 502;
@@ -1884,28 +2186,44 @@ export async function generateImageUnified(opts: {
             },
           }),
         });
-        const parsed = await parseJsonBodySafe(res);
-        if (res.ok && parsed.ok) {
-          const extracted = extractImageFromGeminiResponse(parsed.data);
+        const parsedRes = await readImageOrJsonResponse(res);
+        if (parsedRes.kind === 'binary_image') {
+          recordImageCall(endpoint);
+          return parsedRes.dataUrl;
+        }
+        if (res.ok) {
+          const extracted = extractImageFromAnyPayload(
+            parsedRes.kind === 'json' ? parsedRes.data : null,
+            parsedRes.rawText
+          );
           if (extracted) {
-            recordImageCall(endpoint, parsed.data?.usageMetadata);
+            recordImageCall(endpoint, parsedRes.kind === 'json' ? parsedRes.data?.usageMetadata : undefined);
             return extracted;
           }
+          if (!(parsedRes.kind === 'text' && parsedRes.isHtml)) {
+            stopFallback = true;
+            lastStatus = res.status;
+            lastErrDetail = summarizeUnparsedHttp200(
+              parsedRes.kind === 'json' ? parsedRes.data : null,
+              parsedRes.rawText
+            );
+          }
+          return null;
         }
-        if (!res.ok) {
-          lastStatus = res.status;
-          lastErrDetail = parsed.ok
-            ? String(parsed.data?.error?.message || JSON.stringify(parsed.data)).slice(0, 180)
-            : parsed.rawText.slice(0, 180);
-        }
+        lastStatus = res.status;
+        lastErrDetail =
+          parsedRes.kind === 'json'
+            ? String(parsedRes.data?.error?.message || JSON.stringify(parsedRes.data)).slice(0, 180)
+            : parsedRes.rawText.slice(0, 180);
         return null;
       } catch (err: any) {
         if (scope.isUserAborted()) {
           throw createUserAbortError();
         }
         if (scope.isTimedOut()) {
+          stopFallback = true;
           lastStatus = 504;
-          lastErrDetail = `请求 ${shortEndpoint} 超时（${timeoutSec} 秒未返回）`;
+          lastErrDetail = `请求 ${shortEndpoint} 超时（等待 ${timeoutSec} 秒未返回）`;
         }
         return null;
       } finally {
@@ -1932,6 +2250,7 @@ export async function generateImageUnified(opts: {
       if (opts.signal?.aborted) throw createUserAbortError();
       const result = await strategies[i].run();
       if (result) return result;
+      if (stopFallback) break;
       if (i < strategies.length - 1 && !opts.signal?.aborted) {
         emitProgress({
           stage: 'fallback',

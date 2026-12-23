@@ -169,6 +169,8 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
   const [genInfoNotice, setGenInfoNotice] = useState<string | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isMakingTextCover, setIsMakingTextCover] = useState(false);
+  const [imgLoadError, setImgLoadError] = useState(false);
+  const [imgReloadKey, setImgReloadKey] = useState(0);
 
   const imageAbortRef = useRef<AbortController | null>(null);
 
@@ -256,6 +258,10 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
 
   const illustrations = currentProject.illustrations || [];
   const activeItem = illustrations[selectedSlotIdx] || illustrations[0];
+
+  useEffect(() => {
+    setImgLoadError(false);
+  }, [activeItem?.id, activeItem?.generatedImageUrl]);
 
   const handlePlanIllustrations = async () => {
     if (!currentProject.storyDraft.content) {
@@ -366,6 +372,8 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
               ill.id === item.id ? { ...ill, generatedImageUrl: data.imageUrl } : ill
             ),
           }));
+          setImgLoadError(false);
+          setGenInfoNotice('图片已生成并自动保存！');
         } else if (data.aborted) {
           setGenInfoNotice('已手动停止本次生图。');
         } else {
@@ -391,6 +399,8 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
               ill.id === item.id ? { ...ill, generatedImageUrl: payload.imageUrl } : ill
             ),
           }));
+          setImgLoadError(false);
+          setGenInfoNotice('图片已生成并自动保存！');
         } else if (payload.type === 'error') {
           gotTerminalEvent = true;
           if (payload.aborted) {
@@ -769,12 +779,51 @@ export const Module3IllustrationStudio: React.FC<{ onOpenApiConfig?: () => void 
                   }`}
                 >
                   {activeItem.generatedImageUrl ? (
-                    <img
-                      src={withBasePath(activeItem.generatedImageUrl)}
-                      alt={activeItem.sceneDescription}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
+                    <>
+                      <img
+                        key={`${activeItem.generatedImageUrl}-${imgReloadKey}`}
+                        src={withBasePath(activeItem.generatedImageUrl)}
+                        alt={activeItem.sceneDescription}
+                        referrerPolicy="no-referrer"
+                        onLoad={() => setImgLoadError(false)}
+                        onError={() => setImgLoadError(true)}
+                        className={`w-full h-full object-cover ${imgLoadError ? 'opacity-0' : 'opacity-100'}`}
+                      />
+                      {imgLoadError && activeGeneratingId !== activeItem.id && (
+                        <div className="absolute inset-0 z-10 bg-stone-100 dark:bg-stone-900/95 p-4 flex flex-col items-center justify-center text-center gap-2">
+                          <AlertCircle className="w-6 h-6 text-amber-600" />
+                          <p className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                            接口已返回图片，但预览加载失败
+                          </p>
+                          <p className="text-[11px] text-stone-500 max-w-[90%] truncate">
+                            {activeItem.generatedImageUrl}
+                          </p>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setImgLoadError(false);
+                                setImgReloadKey((k) => k + 1);
+                              }}
+                              className="px-2.5 py-1 text-2xs font-semibold bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 rounded-lg"
+                            >
+                              重试加载
+                            </button>
+                            {/^https?:\/\//i.test(activeItem.generatedImageUrl) && (
+                              <a
+                                href={activeItem.generatedImageUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2.5 py-1 text-2xs font-semibold border border-stone-300 dark:border-stone-700 text-amber-700 dark:text-amber-400 rounded-lg inline-flex items-center gap-1"
+                              >
+                                <span>新窗口打开原图</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <div className="p-6 text-center text-stone-400 space-y-2">
                       <ImageIcon className="w-9 h-9 mx-auto stroke-1" />

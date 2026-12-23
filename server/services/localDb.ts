@@ -122,9 +122,9 @@ export function mutateLocalDb<T>(mutator: (db: LocalDatabaseSchema) => Promise<T
  * so neither localStorage nor workbench-db.json bloats with megabytes of Base64 strings.
  */
 export async function saveDataUrlToLocalDisk(dataUrl: string, prefix = 'img'): Promise<string> {
-  const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([a-zA-Z0-9+/=\s]+)$/i.exec(dataUrl);
+  const match = /^data:image\/(png|jpeg|jpg|webp|gif|bmp|avif);base64,([a-zA-Z0-9+/=\s]+)$/i.exec(dataUrl.trim());
   if (!match) {
-    throw new Error('仅支持 PNG、JPG、WEBP 或 GIF 格式的图片上传');
+    throw new Error('仅支持 PNG、JPG、WEBP、GIF、BMP 或 AVIF 格式的图片上传');
   }
   const rawSubtype = match[1].toLowerCase();
   const extMap: Record<string, string> = {
@@ -133,11 +133,13 @@ export async function saveDataUrlToLocalDisk(dataUrl: string, prefix = 'img'): P
     png: 'png',
     webp: 'webp',
     gif: 'gif',
+    bmp: 'bmp',
+    avif: 'avif',
   };
   const ext = extMap[rawSubtype];
-  const buf = Buffer.from(match[2], 'base64');
-  if (buf.byteLength === 0 || buf.byteLength > 12 * 1024 * 1024) {
-    throw new Error('上传图片大小无效或超过 12MB 限制');
+  const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (buf.byteLength === 0 || buf.byteLength > 30 * 1024 * 1024) {
+    throw new Error('上传图片大小无效或超过 30MB 限制');
   }
   const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'img';
@@ -150,6 +152,116 @@ export async function saveDataUrlToLocalDisk(dataUrl: string, prefix = 'img'): P
     await fs.promises.writeFile(fullPath, buf);
   }
   return `/local-images/${filename}`;
+}
+
+function detectImageExtFromBuffer(buf: Buffer, contentType: string): string | null {
+  if (buf.byteLength >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+  if (buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.byteLength >= 6 && buf.subarray(0, 6).toString('ascii').startsWith('GIF8')) return 'gif';
+  if (
+    buf.byteLength >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  if (buf.byteLength >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) return 'bmp';
+  const ct = (contentType || '').toLowerCase();
+  if (ct.includes('image/png')) return 'png';
+  if (ct.includes('image/jpeg') || ct.includes('image/jpg')) return 'jpg';
+  if (ct.includes('image/webp')) return 'webp';
+  if (ct.includes('image/gif')) return 'gif';
+  if (ct.includes('image/avif')) return 'avif';
+  if (ct.includes('image/bmp')) return 'bmp';
+  return null;
+}
+
+function isPublicHttpUrlForCache(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '::1' ||
+      h === '[::1]' ||
+      h === '0.0.0.0' ||
+      h === '169.254.169.254' ||
+      h.startsWith('127.') ||
+      h.startsWith('10.') ||
+      h.startsWith('169.254.') ||
+      h.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(h) ||
+      h.endsWith('.internal') ||
+      h.endsWith('.local')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort server-side download of a remote AI-generated image URL to `.local-data/images/`
+ * so paid relay images never expire, suffer hotlink/CORS failures, or vanish from drafts.
+ * Returns null if download fails so caller can safely fall back to the original URL.
+ */
+export async function cacheRemoteImageToLocalDisk(
+  remoteUrl: string,
+  prefix = 'ai',
+  externalSignal?: AbortSignal
+): Promise<string | null> {
+  if (!isPublicHttpUrlForCache(remoteUrl)) return null;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) return null;
+    externalSignal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), 25_000);
+  try {
+    const res = await fetch(remoteUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; everything-has-a-story)',
+        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.9,*/*;q=0.5',
+      },
+    });
+    if (!res.ok) return null;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html') || ct.includes('svg')) return null;
+
+    const ab = await res.arrayBuffer();
+    const buf = Buffer.from(ab);
+    if (buf.byteLength < 64 || buf.byteLength > 30 * 1024 * 1024) return null;
+
+    const ext = detectImageExtFromBuffer(buf, ct);
+    if (!ext) return null;
+
+    const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
+    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'ai';
+    const filename = `${safePrefix}_${hash}.${ext}`;
+    const fullPath = path.resolve(LOCAL_IMAGES_DIR, filename);
+    assertSafeLocalPath(fullPath, LOCAL_IMAGES_DIR);
+
+    await fs.promises.mkdir(LOCAL_IMAGES_DIR, { recursive: true });
+    if (!fs.existsSync(fullPath)) {
+      await fs.promises.writeFile(fullPath, buf);
+    }
+    return `/local-images/${filename}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 export async function offloadProjectImages(project: any): Promise<any> {

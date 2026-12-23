@@ -30,6 +30,7 @@ import {
   resolveImageGenerationPlan,
   extractImageFromChatCompletion,
   extractImageFromGeminiResponse,
+  extractImageFromAnyPayload,
   generateImageUnified,
   formatApiError,
 } from '../server/services/llm.js';
@@ -844,6 +845,51 @@ test('resolveImageGenerationPlan guards text-only providers, routes Gemini OpenA
   assert.ok(formattedTimeout.message.includes('75 秒未返回'));
 });
 
+test('extractImageFromAnyPayload parses relay b64_json with data prefix, string arrays, DashScope, HTML img, and SSE streams', () => {
+  const samplePngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  // Relay puts full data:image/png;base64,... inside b64_json -> must NOT double-prefix!
+  const dupPrefix = extractImageFromAnyPayload({
+    data: [{ b64_json: `data:image/png;base64,${samplePngB64}` }],
+  });
+  assert.equal(dupPrefix, `data:image/png;base64,${samplePngB64}`);
+
+  // Raw base64 inside b64_json auto-detects PNG header
+  const rawB64 = extractImageFromAnyPayload({
+    data: [{ b64_json: samplePngB64 }],
+  });
+  assert.equal(rawB64, `data:image/png;base64,${samplePngB64}`);
+
+  // SiliconFlow / Flux string array `images: ["https://..."]`
+  assert.equal(
+    extractImageFromAnyPayload({ images: ['https://cdn.example.com/flux-out.webp'] }),
+    'https://cdn.example.com/flux-out.webp'
+  );
+
+  // DashScope output.results
+  assert.equal(
+    extractImageFromAnyPayload({ output: { results: [{ url: 'https://dashscope.oss.example.com/1.png' }] } }),
+    'https://dashscope.oss.example.com/1.png'
+  );
+
+  // Relay returns SSE stream frames even when stream:false was sent
+  const sseBody = [
+    'data: {"choices":[{"delta":{"content":"正在出图..."}}]}',
+    'data: {"choices":[{"delta":{"content":"![result](https://cdn.relay.example.com/gen/pic.png)"}}]}',
+    'data: [DONE]',
+  ].join('\n\n');
+  assert.equal(extractImageFromAnyPayload(null, sseBody), 'https://cdn.relay.example.com/gen/pic.png');
+
+  // HTML <img src="..."> inside chat reply
+  assert.equal(
+    extractImageFromAnyPayload({
+      choices: [{ message: { content: '<p>生成结果：<img src="https://img.relay.example.com/a.jpg" /></p>' } }],
+    }),
+    'https://img.relay.example.com/a.jpg'
+  );
+});
+
 test('generateImageUnified stops immediately when AbortSignal is already aborted', async () => {
   const controller = new AbortController();
   controller.abort();
@@ -1202,7 +1248,7 @@ test('appUpdater validates semver, GitHub repo slugs, HTTPS download allowlist, 
     // SVG data URL must be rejected from local image upload
     await assert.rejects(
       () => saveDataUrlToLocalDisk('data:image/svg+xml;base64,PHN2Zy8+'),
-      /仅支持 PNG、JPG、WEBP 或 GIF/
+      /仅支持 PNG、JPG、WEBP/
     );
 
     const activeJson = JSON.parse(await fs.promises.readFile(path.join(hotRoot, 'active.json'), 'utf-8'));
