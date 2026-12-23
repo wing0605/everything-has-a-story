@@ -12,6 +12,7 @@ import {
   isPackagedExecutable,
 } from './runtimePaths.js';
 import { readLocalEnvVar, upsertLocalEnvVars } from './envFile.js';
+import { appFetch, formatFetchErrorDetail } from './httpFetch.js';
 
 export const REPO_SLUG_REGEX = /^[a-zA-Z0-9_.-]{1,100}\/[a-zA-Z0-9_.-]{1,100}$/;
 
@@ -343,7 +344,7 @@ export async function checkForUpdates(repoOverride?: string): Promise<UpdateChec
   const timer = setTimeout(() => controller.abort(), 15_000);
 
   try {
-    const res = await fetch(apiUrl, {
+    const res = await appFetch(apiUrl, {
       headers: buildGitHubHeaders(),
       signal: controller.signal,
     });
@@ -421,7 +422,7 @@ async function fetchWithSafeRedirects(
       delete hopHeaders.Authorization;
     }
 
-    const res = await fetch(currentUrl, {
+    const res = await appFetch(currentUrl, {
       headers: hopHeaders,
       redirect: 'manual',
     });
@@ -792,7 +793,7 @@ export async function startOnlineUpdate(
       currentTaskStatus = {
         ...currentTaskStatus,
         state: 'error',
-        error: err?.message || '在线更新下载失败',
+        error: formatFetchErrorDetail(err) || '在线更新下载失败',
         message: '更新失败',
       };
     }
@@ -849,7 +850,7 @@ export function registerUpdaterRoutes(app: Express): void {
     } catch (err: any) {
       return res.status(400).json({
         success: false,
-        error: err?.message || '检查更新失败',
+        error: formatFetchErrorDetail(err) || '检查更新失败',
       });
     }
   });

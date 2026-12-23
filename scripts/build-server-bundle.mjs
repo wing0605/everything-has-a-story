@@ -14,7 +14,7 @@ await build({
   platform: 'node',
   target: 'node20',
   format: 'cjs',
-  external: ['vite', 'tsx', 'esbuild'],
+  external: ['vite', 'tsx', 'esbuild', 'electron'],
   sourcemap: false,
   minify: false,
   logLevel: 'info',

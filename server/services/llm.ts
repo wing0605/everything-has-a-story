@@ -8,6 +8,7 @@ import {
   recordAiUsage,
   estimateRoughTokensFromText,
 } from './usageTracker.js';
+import { appFetch, formatFetchErrorDetail } from './httpFetch.js';
 
 export interface UniversalApiConfig {
   provider?: 'universal' | 'gemini';
@@ -55,7 +56,7 @@ export const DEFAULT_GEMINI_TEXT_MODEL =
   process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash';
 
 export const DEFAULT_GEMINI_IMAGE_MODEL =
-  process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image-preview';
+  process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
 
 const ALLOWED_LOCAL_LLM_PORTS = new Set(['11434', '11435', '1234', '8000', '8080', '8888', '3001', '5000']);
 
@@ -245,7 +246,7 @@ export async function detectProviderModels(opts: {
         ? `${cleanBase}/models?pageSize=100`
         : `${cleanBase}/v1beta/models?pageSize=100`;
 
-      const res = await fetch(endpoint, {
+      const res = await appFetch(endpoint, {
         method: 'GET',
         headers: {
           'x-goog-api-key': apiKey,
@@ -328,7 +329,7 @@ export async function detectProviderModels(opts: {
     let lastWasHtml = false;
 
     for (const candidateBase of candidateBases) {
-      const res = await fetch(`${candidateBase}/models`, {
+      const res = await appFetch(`${candidateBase}/models`, {
         method: 'GET',
         headers,
         signal: controller.signal,
@@ -375,7 +376,7 @@ export async function detectProviderModels(opts: {
 
     // Fallback for native Ollama `/api/tags` endpoint
     if (!rawItems && (parsedUrl.port === '11434' || cleanBase.includes('11434'))) {
-      const ollamaRes = await fetch(`${parsedUrl.origin}/api/tags`, {
+      const ollamaRes = await appFetch(`${parsedUrl.origin}/api/tags`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
@@ -486,7 +487,7 @@ export async function queryProviderBalance(opts: {
     if (isDeepSeek) {
       const endpoint = `${parsedUrl.origin}/user/balance`;
       assertSafeApiEndpointUrl(endpoint);
-      const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+      const res = await appFetch(endpoint, { method: 'GET', headers, signal: controller.signal });
       const body = await parseJsonBodySafe(res);
       if (!res.ok || !body.ok) {
         const msg = body.ok
@@ -519,7 +520,7 @@ export async function queryProviderBalance(opts: {
     if (isSiliconFlow) {
       const endpoint = `${parsedUrl.origin}/v1/user/info`;
       assertSafeApiEndpointUrl(endpoint);
-      const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+      const res = await appFetch(endpoint, { method: 'GET', headers, signal: controller.signal });
       const body = await parseJsonBodySafe(res);
       if (!res.ok || !body.ok) {
         const msg = body.ok
@@ -549,7 +550,7 @@ export async function queryProviderBalance(opts: {
     if (isMoonshot) {
       const endpoint = `${parsedUrl.origin}/v1/users/me/balance`;
       assertSafeApiEndpointUrl(endpoint);
-      const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+      const res = await appFetch(endpoint, { method: 'GET', headers, signal: controller.signal });
       const body = await parseJsonBodySafe(res);
       if (!res.ok || !body.ok) {
         const msg = body.ok
@@ -579,7 +580,7 @@ export async function queryProviderBalance(opts: {
     // OpenRouter
     const endpoint = `${parsedUrl.origin}/api/v1/credits`;
     assertSafeApiEndpointUrl(endpoint);
-    const res = await fetch(endpoint, { method: 'GET', headers, signal: controller.signal });
+    const res = await appFetch(endpoint, { method: 'GET', headers, signal: controller.signal });
     const body = await parseJsonBodySafe(res);
     if (!res.ok || !body.ok) {
       const msg = body.ok
@@ -692,9 +693,16 @@ export function formatApiError(error: any): { status: number; message: string } 
     };
   }
 
+  if (lower.includes('fetch failed') || error?.cause?.code || lower.includes('net::err_')) {
+    return {
+      status: 502,
+      message: formatFetchErrorDetail(error),
+    };
+  }
+
   return {
     status: 500,
-    message: raw.length > 240 ? raw.slice(0, 240) + '...' : raw || '服务端请求失败，请稍后重试',
+    message: raw.length > 320 ? raw.slice(0, 320) + '...' : raw || '服务端请求失败，请稍后重试',
   };
 }
 
@@ -826,7 +834,7 @@ export async function callUnifiedLLM(opts: {
       }
 
       const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
-      const response = await fetch(endpoint, {
+      const response = await appFetch(endpoint, {
         method: 'POST',
         headers,
         signal: controller.signal,
@@ -1004,7 +1012,7 @@ export async function streamUnifiedLLM(opts: {
         temperature: typeof cfg.universalTemperature === 'number' ? cfg.universalTemperature : 0.7,
       };
 
-      let response = await fetch(endpoint, {
+      let response = await appFetch(endpoint, {
         method: 'POST',
         headers,
         signal: controller.signal,
@@ -1018,7 +1026,7 @@ export async function streamUnifiedLLM(opts: {
       if (response.status === 400) {
         const errText = await response.text();
         if (/stream_options|include_usage|unknown|unrecognized/i.test(errText)) {
-          response = await fetch(endpoint, {
+          response = await appFetch(endpoint, {
             method: 'POST',
             headers,
             signal: controller.signal,
@@ -1598,6 +1606,9 @@ function isChatPreferredImageModel(model: string): boolean {
 
 function resolveGeminiImageModelName(requested?: string): string {
   const cleaned = (requested || '').trim();
+  if (cleaned === 'gemini-2.5-flash-image-preview') {
+    return DEFAULT_GEMINI_IMAGE_MODEL;
+  }
   if (cleaned && /^(gemini|imagen)/i.test(cleaned)) {
     return cleaned;
   }
@@ -1911,7 +1922,7 @@ export async function generateImageUnified(opts: {
 
         const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
         try {
-          let imgRes = await fetch(endpoint, {
+          let imgRes = await appFetch(endpoint, {
             method: 'POST',
             headers,
             signal: scope.signal,
@@ -1936,7 +1947,7 @@ export async function generateImageUnified(opts: {
                 attempt: attemptCount,
                 message: `接口参数不兼容（${badSize ? '尺寸' : '返回格式'}），正在自动调整参数重试…`,
               });
-              imgRes = await fetch(endpoint, {
+              imgRes = await appFetch(endpoint, {
                 method: 'POST',
                 headers,
                 signal: scope.signal,
@@ -2004,7 +2015,7 @@ export async function generateImageUnified(opts: {
             return null;
           }
           lastStatus = lastStatus || 502;
-          lastErrDetail = err?.message || '网络连接失败';
+          lastErrDetail = formatFetchErrorDetail(err);
           return null;
         } finally {
           scope.cleanup();
@@ -2039,7 +2050,7 @@ export async function generateImageUnified(opts: {
 
         const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
         try {
-          let res = await fetch(endpoint, {
+          let res = await appFetch(endpoint, {
             method: 'POST',
             headers,
             signal: scope.signal,
@@ -2068,7 +2079,7 @@ export async function generateImageUnified(opts: {
               attempt: attemptCount,
               message: `中转站不支持 modalities 字段，正在用标准对话格式重试…`,
             });
-            res = await fetch(endpoint, {
+            res = await appFetch(endpoint, {
               method: 'POST',
               headers,
               signal: scope.signal,
@@ -2138,7 +2149,7 @@ export async function generateImageUnified(opts: {
             return null;
           }
           lastStatus = lastStatus || 502;
-          lastErrDetail = err?.message || '网络连接失败';
+          lastErrDetail = formatFetchErrorDetail(err);
           return null;
         } finally {
           scope.cleanup();
@@ -2174,7 +2185,7 @@ export async function generateImageUnified(opts: {
 
       const scope = createAttemptAbortScope(opts.signal, perAttemptTimeoutMs);
       try {
-        const res = await fetch(endpoint, {
+        const res = await appFetch(endpoint, {
           method: 'POST',
           headers: geminiHeaders,
           signal: scope.signal,
@@ -2224,6 +2235,9 @@ export async function generateImageUnified(opts: {
           stopFallback = true;
           lastStatus = 504;
           lastErrDetail = `请求 ${shortEndpoint} 超时（等待 ${timeoutSec} 秒未返回）`;
+        } else {
+          lastStatus = lastStatus || 502;
+          lastErrDetail = formatFetchErrorDetail(err);
         }
         return null;
       } finally {

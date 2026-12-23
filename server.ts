@@ -1451,6 +1451,10 @@ function listenWithFallback(
     let attempt = 0;
     const tryListen = (port: number) => {
       const srv = http.createServer(app);
+      srv.timeout = 0;
+      srv.requestTimeout = 300_000;
+      srv.keepAliveTimeout = 65_000;
+      srv.headersTimeout = 66_000;
       srv.once('error', (err: any) => {
         if (autoPort && (err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && attempt < maxTries) {
           attempt++;

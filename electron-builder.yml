@@ -10,7 +10,7 @@ directories:
 
 extraMetadata:
   name: everything-has-a-story-desktop
-  version: 1.1.6
+  version: 1.1.7
   description: 万物皆可故事 · 公众号全流程创作工作台
   author: Everything Has A Story
   main: electron/main.cjs

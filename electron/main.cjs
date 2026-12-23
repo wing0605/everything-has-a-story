@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, Menu, shell, dialog, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, screen, net } = require('electron');
 
 const APP_TITLE = '万物皆可故事 · 公众号全流程创作工作台';
 let mainWindow = null;
@@ -338,6 +338,11 @@ if (!gotSingleLock) {
 
   app.whenReady().then(async () => {
     try {
+      // Share Chromium's native net.fetch with the embedded Node Express server so
+      // Windows System Proxy (Clash/v2rayN/PAC), system root certs, and TLS work automatically.
+      if (net && typeof net.fetch === 'function') {
+        global.__ELECTRON_NET_FETCH__ = net.fetch.bind(net);
+      }
       const dataRoot = getDesktopDataRoot();
       setupAppMenu(dataRoot);
       const { url } = await bootEmbeddedServer();

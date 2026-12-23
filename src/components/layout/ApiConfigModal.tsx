@@ -763,7 +763,7 @@ export const ApiConfigModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
                     {
                       label: 'Gemini 原生生图',
                       imageEndpoint: 'https://generativelanguage.googleapis.com',
-                      imageModel: 'gemini-2.5-flash-image-preview',
+                      imageModel: 'gemini-2.5-flash-image',
                     },
                   ].map((preset) => (
                     <button

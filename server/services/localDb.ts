@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getLocalDataDir } from './runtimePaths.js';
+import { appFetch } from './httpFetch.js';
 
 export interface LocalWritingPersona {
   identity: string;
@@ -223,7 +224,7 @@ export async function cacheRemoteImageToLocalDisk(
   }
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
-    const res = await fetch(remoteUrl, {
+    const res = await appFetch(remoteUrl, {
       method: 'GET',
       redirect: 'follow',
       signal: controller.signal,

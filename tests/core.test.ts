@@ -111,6 +111,12 @@ import {
   saveUpdateRepoConfig,
   getConfiguredUpdateRepo,
 } from '../server/services/appUpdater.js';
+import {
+  appFetch,
+  isLoopbackHttpUrl,
+  formatFetchErrorDetail,
+  resetElectronFetchCacheForTest,
+} from '../server/services/httpFetch.js';
 
 test('extractJsonFromText parses plain, fenced, and embedded JSON', () => {
   assert.deepEqual(extractJsonFromText('{"ok": true}'), { ok: true });
@@ -1341,3 +1347,50 @@ test('localDb normalizes legacy multi-account workbench-db.json into single-user
   assert.equal(direct.persona?.identity, '独行写作者');
   assert.equal(direct.persona?.enabled, false);
 });
+
+test('httpFetch routes non-loopback requests via Electron net.fetch hook, bypasses loopback, and formats network causes', async () => {
+  assert.equal(isLoopbackHttpUrl('http://127.0.0.1:11434/v1/chat/completions'), true);
+  assert.equal(isLoopbackHttpUrl('http://localhost:1234/v1'), true);
+  assert.equal(isLoopbackHttpUrl('http://[::1]:3000/api'), true);
+  assert.equal(isLoopbackHttpUrl('https://relay.example.com/v1/images/generations'), false);
+
+  const prevHook = (globalThis as any).__ELECTRON_NET_FETCH__;
+  const prevGlobalFetch = globalThis.fetch;
+  const calledElectron: string[] = [];
+  const calledGlobal: string[] = [];
+
+  try {
+    resetElectronFetchCacheForTest();
+    (globalThis as any).__ELECTRON_NET_FETCH__ = async (url: string) => {
+      calledElectron.push(url);
+      return new Response(JSON.stringify({ via: 'electron' }), { status: 200 });
+    };
+    globalThis.fetch = (async (url: any) => {
+      calledGlobal.push(String(url));
+      return new Response(JSON.stringify({ via: 'node' }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    const r1 = await appFetch('https://relay.example.com/v1/images/generations', { method: 'POST' });
+    assert.deepEqual(await r1.json(), { via: 'electron' });
+    assert.deepEqual(calledElectron, ['https://relay.example.com/v1/images/generations']);
+
+    const r2 = await appFetch('http://127.0.0.1:11434/v1/models');
+    assert.deepEqual(await r2.json(), { via: 'node' });
+    assert.deepEqual(calledGlobal, ['http://127.0.0.1:11434/v1/models']);
+  } finally {
+    if (prevHook === undefined) delete (globalThis as any).__ELECTRON_NET_FETCH__;
+    else (globalThis as any).__ELECTRON_NET_FETCH__ = prevHook;
+    globalThis.fetch = prevGlobalFetch;
+    resetElectronFetchCacheForTest();
+  }
+
+  const opaqueErr = new TypeError('fetch failed');
+  (opaqueErr as any).cause = Object.assign(new Error('connect ETIMEDOUT 1.2.3.4:443'), { code: 'ETIMEDOUT' });
+  const detail = formatFetchErrorDetail(opaqueErr);
+  assert.ok(detail.includes('ETIMEDOUT'));
+  assert.ok(detail.includes('系统代理'));
+
+  const proxyErr = new Error('net::ERR_PROXY_CONNECTION_FAILED');
+  assert.ok(formatFetchErrorDetail(proxyErr).includes('ERR_PROXY_CONNECTION_FAILED'));
+});
+
