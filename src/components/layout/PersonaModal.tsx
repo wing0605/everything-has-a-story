@@ -52,7 +52,7 @@ export const PersonaModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               <span>我的公众号写作人设</span>
             </h3>
             <p className="text-2xs text-stone-500 mt-1">
-              填好这 3 句话后，AI 每次写文章都会记住你的身份与口吻，让整本公众号像“同一个人写的”。
+              填好这 3 句话后会自动保存到本地硬盘，AI 每次写文章都会记住你的身份与口吻，让整本公众号像“同一个人写的”。
             </p>
           </div>
           <button

@@ -5,7 +5,6 @@ import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { DraftDrawer } from './components/layout/DraftDrawer';
 import { ApiConfigModal } from './components/layout/ApiConfigModal';
-import { AccountModal } from './components/layout/AccountModal';
 import { GitHubSyncModal } from './components/layout/GitHubSyncModal';
 import { QuickDraftModal } from './components/layout/QuickDraftModal';
 import { OnboardingModal } from './components/layout/OnboardingModal';
@@ -25,7 +24,6 @@ const WorkbenchContent: React.FC = () => {
   const [isDraftsOpen, setIsDraftsOpen] = useState(false);
   const [isApiConfigOpen, setIsApiConfigOpen] = useState(false);
   const [isGitHubSyncOpen, setIsGitHubSyncOpen] = useState(false);
-  const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isQuickDraftOpen, setIsQuickDraftOpen] = useState(false);
   const [isImportDocOpen, setIsImportDocOpen] = useState(false);
   const [isPersonaOpen, setIsPersonaOpen] = useState(false);
@@ -70,7 +68,6 @@ const WorkbenchContent: React.FC = () => {
         onOpenApiConfig={() => setIsApiConfigOpen(true)}
         onOpenUsage={() => setIsUsageOpen(true)}
         onOpenGitHubSync={() => setIsGitHubSyncOpen(true)}
-        onOpenAccount={() => setIsAccountOpen(true)}
         onOpenQuickDraft={() => setIsQuickDraftOpen(true)}
         onOpenImportDoc={() => setIsImportDocOpen(true)}
         onOpenUpdate={() => setIsUpdateOpen(true)}
@@ -146,7 +143,6 @@ const WorkbenchContent: React.FC = () => {
       <DraftDrawer isOpen={isDraftsOpen} onClose={() => setIsDraftsOpen(false)} />
       <ApiConfigModal isOpen={isApiConfigOpen} onClose={() => setIsApiConfigOpen(false)} />
       <GitHubSyncModal isOpen={isGitHubSyncOpen} onClose={() => setIsGitHubSyncOpen(false)} />
-      <AccountModal isOpen={isAccountOpen} onClose={() => setIsAccountOpen(false)} />
       <QuickDraftModal
         isOpen={isQuickDraftOpen}
         onClose={() => setIsQuickDraftOpen(false)}

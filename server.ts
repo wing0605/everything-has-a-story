@@ -41,18 +41,11 @@ import {
   LOCAL_IMAGES_DIR,
   readLocalDb,
   mutateLocalDb,
-  hashLocalPassword,
-  verifyLocalPassword,
-  toPublicLocalAccount,
-  createLocalSession,
-  destroyLocalSession,
-  resolveLocalSession,
-  assertCsrfIfCookieAuth,
+  sanitizeWritingPersona,
   isValidLocalStoryId,
   mergeStoryListsServer,
   saveDataUrlToLocalDisk,
   offloadProjectImages,
-  type LocalAccountRecord,
 } from './server/services/localDb.js';
 import { registerGitSyncRoutes } from './server/services/gitSync.js';
 import { registerWeChatRoutes } from './server/services/wechatApi.js';
@@ -1066,245 +1059,34 @@ ${excerpt}
 });
 
 // -------------------------------------------------------------
-// Endpoint 10: Local Account & Disk Storage Routes
+// Endpoint 10: Personal Local Disk Storage Routes (No Login Required)
 // -------------------------------------------------------------
-app.get('/api/local/accounts', async (_req: Request, res: Response) => {
+app.get('/api/local/stories', async (_req: Request, res: Response) => {
   try {
     const db = await readLocalDb();
-    const list = db.accounts.map((a) => ({
-      uid: a.id,
-      username: a.username,
-      displayName: a.displayName,
-      storyCount: Array.isArray(db.stories[a.id]) ? db.stories[a.id].length : 0,
-      createdAtMs: a.createdAtMs,
-    }));
-    return res.json({ success: true, accounts: list });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || '读取本地账号列表失败' });
-  }
-});
-
-app.get('/api/local/me', async (req: Request, res: Response) => {
-  try {
-    const { accountId } = await resolveLocalSession(req);
-    if (!accountId) {
-      return res.json({ authenticated: false, user: null });
-    }
-    const db = await readLocalDb();
-    const acc = db.accounts.find((a) => a.id === accountId);
-    if (!acc) {
-      return res.json({ authenticated: false, user: null });
-    }
-    return res.json({ authenticated: true, user: toPublicLocalAccount(acc) });
-  } catch {
-    return res.json({ authenticated: false, user: null });
-  }
-});
-
-app.post('/api/local/register', async (req: Request, res: Response) => {
-  const {
-    username,
-    password,
-    displayName,
-    defaultAuthorName,
-    defaultWeChatAccount,
-    preferredMode = 'urban_realism',
-    initialProjects,
-  } = req.body as {
-    username?: string;
-    password?: string;
-    displayName?: string;
-    defaultAuthorName?: string;
-    defaultWeChatAccount?: string;
-    preferredMode?: StyleMode;
-    initialProjects?: any[];
-  };
-
-  const cleanUsername = (username || '').trim();
-  if (!/^[a-zA-Z0-9_\-\u4e00-\u9fa5]{2,32}$/.test(cleanUsername)) {
-    return res.status(400).json({
-      success: false,
-      error: '账号名需为 2-32 位中文、字母、数字、下划线或短横线',
-    });
-  }
-  if (!password || password.length < 4 || password.length > 128) {
-    return res.status(400).json({ success: false, error: '密码长度需在 4 到 128 位之间' });
-  }
-
-  try {
-    const offloadedInitial = Array.isArray(initialProjects)
-      ? await Promise.all(initialProjects.slice(0, 50).map(offloadProjectImages))
-      : [];
-
-    const created = await mutateLocalDb((db) => {
-      const exists = db.accounts.some((a) => a.username.toLowerCase() === cleanUsername.toLowerCase());
-      if (exists) {
-        throw new Error('该本地账号名已被注册，请更换或直接登录');
-      }
-
-      const now = Date.now();
-      const { salt, hash } = hashLocalPassword(password);
-      const validModes: StyleMode[] = [
-        'life_essay',
-        'practical_guide',
-        'urban_realism',
-        'xianxia',
-        'micro_fantasy',
-        'finance',
-        'ai_tutorial',
-      ];
-      const safeMode: StyleMode = validModes.includes(preferredMode) ? preferredMode : 'urban_realism';
-
-      const newAcc: LocalAccountRecord = {
-        id: `local-${crypto.randomBytes(8).toString('hex')}`,
-        username: cleanUsername,
-        displayName: (displayName || cleanUsername).trim().slice(0, 60),
-        passwordHash: hash,
-        passwordSalt: salt,
-        defaultWeChatAccount: (defaultWeChatAccount || '市井小说家').trim().slice(0, 60),
-        defaultAuthorName: (defaultAuthorName || cleanUsername).trim().slice(0, 60),
-        preferredMode: safeMode,
-        githubRepoFullName: '',
-        createdAtMs: now,
-        updatedAtMs: now,
-      };
-
-      db.accounts.push(newAcc);
-      db.stories[newAcc.id] = mergeStoryListsServer([], offloadedInitial);
-      return newAcc;
-    });
-
-    const sessionToken = await createLocalSession(created.id, req, res);
-    return res.json({
-      success: true,
-      sessionToken,
-      user: toPublicLocalAccount(created),
-    });
-  } catch (err: any) {
-    return res.status(400).json({ success: false, error: err?.message || '创建本地账号失败' });
-  }
-});
-
-app.post('/api/local/login', async (req: Request, res: Response) => {
-  const { username, password } = req.body as { username?: string; password?: string };
-  const cleanUsername = (username || '').trim();
-  if (!cleanUsername || !password) {
-    return res.status(400).json({ success: false, error: '请输入账号名和密码' });
-  }
-
-  try {
-    const db = await readLocalDb();
-    const acc = db.accounts.find((a) => a.username.toLowerCase() === cleanUsername.toLowerCase());
-    if (!acc || !verifyLocalPassword(password, acc.passwordSalt, acc.passwordHash)) {
-      return res.status(401).json({ success: false, error: '账号名或密码不正确' });
-    }
-
-    const sessionToken = await createLocalSession(acc.id, req, res);
-    return res.json({
-      success: true,
-      sessionToken,
-      user: toPublicLocalAccount(acc),
-    });
-  } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || '登录失败' });
-  }
-});
-
-app.post('/api/local/logout', async (req: Request, res: Response) => {
-  await destroyLocalSession(req, res);
-  return res.json({ success: true });
-});
-
-app.put('/api/local/profile', async (req: Request, res: Response) => {
-  const { accountId, viaCookie } = await resolveLocalSession(req);
-  if (!accountId) return res.status(401).json({ success: false, error: '请先登录本地账号' });
-  if (!assertCsrfIfCookieAuth(req, viaCookie)) {
-    return res.status(403).json({ success: false, error: '缺少安全校验请求头' });
-  }
-
-  const {
-    displayName,
-    defaultAuthorName,
-    defaultWeChatAccount,
-    preferredMode,
-    githubRepoFullName,
-    currentPassword,
-    newPassword,
-  } = req.body as Record<string, any>;
-
-  try {
-    const updatedUser = await mutateLocalDb((db) => {
-      const acc = db.accounts.find((a) => a.id === accountId);
-      if (!acc) throw new Error('本地账号不存在');
-
-      if (typeof displayName === 'string' && displayName.trim()) {
-        acc.displayName = displayName.trim().slice(0, 60);
-      }
-      if (typeof defaultAuthorName === 'string') {
-        acc.defaultAuthorName = defaultAuthorName.trim().slice(0, 60);
-      }
-      if (typeof defaultWeChatAccount === 'string') {
-        acc.defaultWeChatAccount = defaultWeChatAccount.trim().slice(0, 60);
-      }
-      if (
-        [
-          'life_essay',
-          'practical_guide',
-          'urban_realism',
-          'xianxia',
-          'micro_fantasy',
-          'finance',
-          'ai_tutorial',
-        ].includes(preferredMode)
-      ) {
-        acc.preferredMode = preferredMode;
-      }
-      if (typeof githubRepoFullName === 'string') {
-        acc.githubRepoFullName = githubRepoFullName.trim().slice(0, 160);
-      }
-
-      if (newPassword) {
-        if (!currentPassword || !verifyLocalPassword(String(currentPassword), acc.passwordSalt, acc.passwordHash)) {
-          throw new Error('原密码校验未通过，无法修改密码');
-        }
-        if (String(newPassword).length < 4 || String(newPassword).length > 128) {
-          throw new Error('新密码长度需在 4-128 位之间');
-        }
-        const hashed = hashLocalPassword(String(newPassword));
-        acc.passwordSalt = hashed.salt;
-        acc.passwordHash = hashed.hash;
-      }
-
-      acc.updatedAtMs = Date.now();
-      return toPublicLocalAccount(acc);
-    });
-
-    return res.json({ success: true, user: updatedUser });
-  } catch (err: any) {
-    return res.status(400).json({ success: false, error: err?.message || '更新账号资料失败' });
-  }
-});
-
-app.get('/api/local/stories', async (req: Request, res: Response) => {
-  const { accountId } = await resolveLocalSession(req);
-  if (!accountId) return res.status(401).json({ success: false, error: '请先登录本地账号' });
-
-  try {
-    const db = await readLocalDb();
-    const stories = Array.isArray(db.stories[accountId]) ? db.stories[accountId] : [];
-    return res.json({ success: true, stories });
+    return res.json({ success: true, stories: db.stories, persona: db.persona || null });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || '读取本地故事失败' });
   }
 });
 
-app.put('/api/local/stories/:storyId', async (req: Request, res: Response) => {
-  const { accountId, viaCookie } = await resolveLocalSession(req);
-  if (!accountId) return res.status(401).json({ success: false, error: '请先登录本地账号' });
-  if (!assertCsrfIfCookieAuth(req, viaCookie)) {
-    return res.status(403).json({ success: false, error: '缺少安全校验请求头' });
+app.put('/api/local/persona', async (req: Request, res: Response) => {
+  const cleaned = sanitizeWritingPersona(req.body?.persona ?? req.body);
+  if (!cleaned) {
+    return res.status(400).json({ success: false, error: '写作人设数据结构无效' });
   }
 
+  try {
+    await mutateLocalDb((db) => {
+      db.persona = cleaned;
+    });
+    return res.json({ success: true, persona: cleaned });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || '保存写作人设失败' });
+  }
+});
+
+app.put('/api/local/stories/:storyId', async (req: Request, res: Response) => {
   const storyId = req.params.storyId;
   if (!isValidLocalStoryId(storyId)) {
     return res.status(400).json({ success: false, error: '无效的故事 ID' });
@@ -1318,8 +1100,7 @@ app.put('/api/local/stories/:storyId', async (req: Request, res: Response) => {
   try {
     const offloaded = await offloadProjectImages(project);
     await mutateLocalDb((db) => {
-      const currentList = Array.isArray(db.stories[accountId]) ? db.stories[accountId] : [];
-      db.stories[accountId] = mergeStoryListsServer(currentList, [offloaded]);
+      db.stories = mergeStoryListsServer(db.stories, [offloaded]);
     });
     return res.json({ success: true });
   } catch (err: any) {
@@ -1328,12 +1109,6 @@ app.put('/api/local/stories/:storyId', async (req: Request, res: Response) => {
 });
 
 app.post('/api/local/stories/bulk-sync', async (req: Request, res: Response) => {
-  const { accountId, viaCookie } = await resolveLocalSession(req);
-  if (!accountId) return res.status(401).json({ success: false, error: '请先登录本地账号' });
-  if (!assertCsrfIfCookieAuth(req, viaCookie)) {
-    return res.status(403).json({ success: false, error: '缺少安全校验请求头' });
-  }
-
   const { projects } = req.body as { projects?: any[] };
   if (!Array.isArray(projects) || projects.length > 100) {
     return res.status(400).json({ success: false, error: '批量同步项目列表格式无效' });
@@ -1342,9 +1117,8 @@ app.post('/api/local/stories/bulk-sync', async (req: Request, res: Response) => 
   try {
     const offloadedList = await Promise.all(projects.map(offloadProjectImages));
     const merged = await mutateLocalDb((db) => {
-      const currentList = Array.isArray(db.stories[accountId]) ? db.stories[accountId] : [];
-      const nextList = mergeStoryListsServer(currentList, offloadedList);
-      db.stories[accountId] = nextList;
+      const nextList = mergeStoryListsServer(db.stories, offloadedList);
+      db.stories = nextList;
       return nextList;
     });
     return res.json({ success: true, stories: merged });
@@ -1354,12 +1128,6 @@ app.post('/api/local/stories/bulk-sync', async (req: Request, res: Response) => 
 });
 
 app.delete('/api/local/stories/:storyId', async (req: Request, res: Response) => {
-  const { accountId, viaCookie } = await resolveLocalSession(req);
-  if (!accountId) return res.status(401).json({ success: false, error: '请先登录本地账号' });
-  if (!assertCsrfIfCookieAuth(req, viaCookie)) {
-    return res.status(403).json({ success: false, error: '缺少安全校验请求头' });
-  }
-
   const storyId = req.params.storyId;
   if (!isValidLocalStoryId(storyId)) {
     return res.status(400).json({ success: false, error: '无效的故事 ID' });
@@ -1367,8 +1135,7 @@ app.delete('/api/local/stories/:storyId', async (req: Request, res: Response) =>
 
   try {
     await mutateLocalDb((db) => {
-      const currentList = Array.isArray(db.stories[accountId]) ? db.stories[accountId] : [];
-      db.stories[accountId] = currentList.filter((item) => item.id !== storyId);
+      db.stories = db.stories.filter((item) => item.id !== storyId);
     });
     return res.json({ success: true });
   } catch (err: any) {

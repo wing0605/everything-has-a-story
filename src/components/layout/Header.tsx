@@ -7,7 +7,6 @@ import {
   Sun,
   KeyRound,
   GitBranch,
-  User,
   Zap,
   HelpCircle,
   BarChart3,
@@ -20,7 +19,6 @@ export const Header: React.FC<{
   onOpenApiConfig: () => void;
   onOpenUsage: () => void;
   onOpenGitHubSync: () => void;
-  onOpenAccount: () => void;
   onOpenQuickDraft: () => void;
   onOpenImportDoc: () => void;
   onOpenUpdate: () => void;
@@ -33,7 +31,6 @@ export const Header: React.FC<{
   onOpenApiConfig,
   onOpenUsage,
   onOpenGitHubSync,
-  onOpenAccount,
   onOpenQuickDraft,
   onOpenImportDoc,
   onOpenUpdate,
@@ -46,8 +43,6 @@ export const Header: React.FC<{
     activeStep,
     setActiveStep,
     createNewProject,
-    localAccount,
-    saveStatus,
     gitStatus,
     apiConfig,
     isProMode,
@@ -151,30 +146,14 @@ export const Header: React.FC<{
           </button>
 
           {isProMode && (
-            <>
-              <button
-                onClick={onOpenAccount}
-                className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-                title="本地创作者账号与硬盘持久化"
-              >
-                <User className="w-3.5 h-3.5 text-amber-600" />
-                <span className="hidden xl:inline max-w-[84px] truncate">
-                  {localAccount ? localAccount.displayName || localAccount.username : '本地账号'}
-                </span>
-                {localAccount && saveStatus === 'saved' && (
-                  <span className="hidden 2xl:inline text-2xs text-stone-400">· 已存</span>
-                )}
-              </button>
-
-              <button
-                onClick={onOpenGitHubSync}
-                className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-                title="本地 Git 仓库命令同步"
-              >
-                <GitBranch className={`w-3.5 h-3.5 ${gitStatus?.remoteUrl ? 'text-emerald-600' : 'text-amber-600'}`} />
-                <span className="hidden xl:inline">Git 同步</span>
-              </button>
-            </>
+            <button
+              onClick={onOpenGitHubSync}
+              className="px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-300 hover:text-stone-900 border border-stone-200 dark:border-stone-800 rounded-lg hover:border-amber-500/60 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              title="本地 Git 仓库命令同步"
+            >
+              <GitBranch className={`w-3.5 h-3.5 ${gitStatus?.remoteUrl ? 'text-emerald-600' : 'text-amber-600'}`} />
+              <span className="hidden xl:inline">Git 同步</span>
+            </button>
           )}
 
           <button

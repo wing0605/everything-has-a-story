@@ -216,25 +216,6 @@ export interface StoryProject {
   updatedAtMs?: number;
 }
 
-export interface CreatorProfile {
-  uid: string;
-  username: string;
-  displayName: string;
-  defaultWeChatAccount?: string;
-  defaultAuthorName?: string;
-  preferredMode: StoryStyleMode;
-  githubRepoFullName?: string;
-  createdAtMs?: number;
-}
-
-export interface LocalAccountSummary {
-  uid: string;
-  username: string;
-  displayName: string;
-  storyCount: number;
-  createdAtMs: number;
-}
-
 export type LocalSaveStatus = 'browser-only' | 'saving' | 'saved' | 'error';
 
 export interface GitSyncStatus {

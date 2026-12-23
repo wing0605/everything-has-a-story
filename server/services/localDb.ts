@@ -1,85 +1,25 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { Request, Response, CookieOptions } from 'express';
-import type { StyleMode } from '../prompts/styleModes.js';
 import { getLocalDataDir } from './runtimePaths.js';
 
-export interface LocalAccountRecord {
-  id: string;
-  username: string;
-  displayName: string;
-  passwordHash: string;
-  passwordSalt: string;
-  defaultWeChatAccount: string;
-  defaultAuthorName: string;
-  preferredMode: StyleMode;
-  githubRepoFullName: string;
-  createdAtMs: number;
-  updatedAtMs: number;
+export interface LocalWritingPersona {
+  identity: string;
+  audience: string;
+  tone: string;
+  enabled: boolean;
 }
 
 export interface LocalDatabaseSchema {
-  accounts: LocalAccountRecord[];
-  stories: Record<string, any[]>;
-}
-
-interface SessionEntry {
-  accountId: string;
-  createdAtMs: number;
+  stories: any[];
+  persona?: LocalWritingPersona;
 }
 
 export const LOCAL_DATA_DIR = getLocalDataDir();
 export const LOCAL_IMAGES_DIR = path.resolve(LOCAL_DATA_DIR, 'images');
 const LOCAL_DB_PATH = path.resolve(LOCAL_DATA_DIR, 'workbench-db.json');
-const LOCAL_SESSIONS_PATH = path.resolve(LOCAL_DATA_DIR, 'sessions.json');
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const localAuthSessions = new Map<string, SessionEntry>();
-let sessionsLoaded = false;
 let localDbQueue: Promise<any> = Promise.resolve();
-
-export function parseCookies(cookieHeader?: string): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  if (!cookieHeader) return cookies;
-  cookieHeader.split(';').forEach((part) => {
-    const idx = part.indexOf('=');
-    if (idx > -1) {
-      const k = part.slice(0, idx).trim();
-      const rawVal = part.slice(idx + 1).trim();
-      try {
-        cookies[k] = decodeURIComponent(rawVal);
-      } catch {
-        cookies[k] = rawVal;
-      }
-    }
-  });
-  return cookies;
-}
-
-/**
- * Dynamically build cookie options so local http://localhost works without dropping cookies,
- * while HTTPS / cross-site iframe deployments still get Secure + SameSite=None + Partitioned.
- */
-export function buildSessionCookieOptions(req: Request, maxAgeMs: number): CookieOptions {
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const isHttps = req.secure || forwardedProto === 'https';
-  if (isHttps) {
-    return {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'none',
-      partitioned: true,
-      maxAge: maxAgeMs,
-    };
-  }
-  return {
-    httpOnly: true,
-    secure: false,
-    sameSite: 'lax',
-    maxAge: maxAgeMs,
-  };
-}
 
 function assertSafeLocalPath(targetPath: string, baseDir: string) {
   const resolvedBase = path.resolve(baseDir) + path.sep;
@@ -88,152 +28,13 @@ function assertSafeLocalPath(targetPath: string, baseDir: string) {
   }
 }
 
-async function ensureSessionsLoaded() {
-  if (sessionsLoaded) return;
-  sessionsLoaded = true;
-  try {
-    await fs.promises.mkdir(LOCAL_DATA_DIR, { recursive: true });
-    const raw = await fs.promises.readFile(LOCAL_SESSIONS_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as Record<string, SessionEntry>;
-    const now = Date.now();
-    for (const [token, entry] of Object.entries(parsed || {})) {
-      if (entry?.accountId && now - (entry.createdAtMs || 0) < SESSION_TTL_MS) {
-        localAuthSessions.set(token, entry);
-      }
-    }
-  } catch {
-    // No existing session file
-  }
-}
-
-async function persistSessions() {
-  try {
-    await fs.promises.mkdir(LOCAL_DATA_DIR, { recursive: true });
-    const obj: Record<string, SessionEntry> = {};
-    const now = Date.now();
-    for (const [k, v] of localAuthSessions.entries()) {
-      if (now - v.createdAtMs < SESSION_TTL_MS) {
-        obj[k] = v;
-      } else {
-        localAuthSessions.delete(k);
-      }
-    }
-    const tmpPath = path.resolve(LOCAL_DATA_DIR, `sessions.${process.pid}.tmp`);
-    assertSafeLocalPath(tmpPath, LOCAL_DATA_DIR);
-    await fs.promises.writeFile(tmpPath, JSON.stringify(obj, null, 2), 'utf-8');
-    await fs.promises.rename(tmpPath, LOCAL_SESSIONS_PATH);
-  } catch (err) {
-    console.warn('Failed to persist local sessions:', err);
-  }
-}
-
-export async function createLocalSession(accountId: string, req: Request, res: Response): Promise<string> {
-  await ensureSessionsLoaded();
-  const sessionToken = crypto.randomBytes(24).toString('hex');
-  localAuthSessions.set(sessionToken, { accountId, createdAtMs: Date.now() });
-  res.cookie('local_sid', sessionToken, buildSessionCookieOptions(req, SESSION_TTL_MS));
-  await persistSessions();
-  return sessionToken;
-}
-
-export async function destroyLocalSession(req: Request, res: Response) {
-  await ensureSessionsLoaded();
-  const localTokenHeader = (req.headers['x-local-session'] as string) || '';
-  if (localTokenHeader) localAuthSessions.delete(localTokenHeader.trim());
-  const authHeader = req.headers.authorization || '';
-  if (authHeader.startsWith('Bearer ')) localAuthSessions.delete(authHeader.slice(7).trim());
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies.local_sid) localAuthSessions.delete(cookies.local_sid);
-
-  const opts = buildSessionCookieOptions(req, 0);
-  delete opts.maxAge;
-  res.clearCookie('local_sid', opts);
-  await persistSessions();
-}
-
-export async function resolveLocalSession(req: Request): Promise<{ accountId: string | null; viaCookie: boolean }> {
-  await ensureSessionsLoaded();
-  const localTokenHeader = (req.headers['x-local-session'] as string) || '';
-  if (localTokenHeader && localAuthSessions.has(localTokenHeader.trim())) {
-    return { accountId: localAuthSessions.get(localTokenHeader.trim())!.accountId, viaCookie: false };
-  }
-  const authHeader = req.headers.authorization || '';
-  if (authHeader.startsWith('Bearer ')) {
-    const tok = authHeader.slice(7).trim();
-    if (localAuthSessions.has(tok)) {
-      return { accountId: localAuthSessions.get(tok)!.accountId, viaCookie: false };
-    }
-  }
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies.local_sid && localAuthSessions.has(cookies.local_sid)) {
-    return { accountId: localAuthSessions.get(cookies.local_sid)!.accountId, viaCookie: true };
-  }
-  return { accountId: null, viaCookie: false };
-}
-
-export function assertCsrfIfCookieAuth(req: Request, viaCookie: boolean): boolean {
-  if (!viaCookie) return true;
-  return req.headers['x-requested-with'] === 'XMLHttpRequest';
-}
-
-export async function readLocalDb(): Promise<LocalDatabaseSchema> {
-  assertSafeLocalPath(LOCAL_DB_PATH, LOCAL_DATA_DIR);
-  await fs.promises.mkdir(LOCAL_DATA_DIR, { recursive: true });
-  try {
-    const raw = await fs.promises.readFile(LOCAL_DB_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return {
-      accounts: Array.isArray(parsed?.accounts) ? parsed.accounts : [],
-      stories: parsed?.stories && typeof parsed.stories === 'object' ? parsed.stories : {},
-    };
-  } catch (err: any) {
-    if (err?.code === 'ENOENT') {
-      const initial: LocalDatabaseSchema = { accounts: [], stories: {} };
-      await fs.promises.writeFile(LOCAL_DB_PATH, JSON.stringify(initial, null, 2), 'utf-8');
-      return initial;
-    }
-    throw err;
-  }
-}
-
-export function mutateLocalDb<T>(mutator: (db: LocalDatabaseSchema) => Promise<T> | T): Promise<T> {
-  const next = localDbQueue.then(async () => {
-    const db = await readLocalDb();
-    const result = await mutator(db);
-    assertSafeLocalPath(LOCAL_DB_PATH, LOCAL_DATA_DIR);
-    const tmpPath = path.resolve(LOCAL_DATA_DIR, `workbench-db.${process.pid}.tmp`);
-    assertSafeLocalPath(tmpPath, LOCAL_DATA_DIR);
-    await fs.promises.writeFile(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-    await fs.promises.rename(tmpPath, LOCAL_DB_PATH);
-    return result;
-  });
-  localDbQueue = next.catch(() => {});
-  return next;
-}
-
-export function hashLocalPassword(password: string, existingSalt?: string) {
-  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash };
-}
-
-export function verifyLocalPassword(password: string, salt: string, expectedHash: string): boolean {
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expectedBuf = Buffer.from(expectedHash, 'hex');
-  if (derived.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(derived, expectedBuf);
-}
-
-export function toPublicLocalAccount(acc: LocalAccountRecord) {
+export function sanitizeWritingPersona(input: any): LocalWritingPersona | undefined {
+  if (!input || typeof input !== 'object') return undefined;
   return {
-    uid: acc.id,
-    username: acc.username,
-    displayName: acc.displayName,
-    defaultWeChatAccount: acc.defaultWeChatAccount,
-    defaultAuthorName: acc.defaultAuthorName,
-    preferredMode: acc.preferredMode,
-    githubRepoFullName: acc.githubRepoFullName,
-    createdAtMs: acc.createdAtMs,
+    identity: typeof input.identity === 'string' ? input.identity.trim().slice(0, 120) : '',
+    audience: typeof input.audience === 'string' ? input.audience.trim().slice(0, 120) : '',
+    tone: typeof input.tone === 'string' ? input.tone.trim().slice(0, 160) : '',
+    enabled: Boolean(input.enabled),
   };
 }
 
@@ -256,6 +57,64 @@ export function mergeStoryListsServer(existingList: any[], incomingList: any[]):
     }
   }
   return Array.from(map.values()).sort((a, b) => (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0));
+}
+
+/**
+ * Normalize workbench-db.json (backward-compatible with older multi-account map format
+ * so no previously saved local drafts are ever lost).
+ */
+export function normalizeLocalDbPayload(parsed: any): LocalDatabaseSchema {
+  let stories: any[] = [];
+  if (Array.isArray(parsed?.stories)) {
+    stories = mergeStoryListsServer([], parsed.stories);
+  } else if (parsed?.stories && typeof parsed.stories === 'object') {
+    for (const bucket of Object.values(parsed.stories)) {
+      if (Array.isArray(bucket)) {
+        stories = mergeStoryListsServer(stories, bucket);
+      }
+    }
+  }
+
+  let persona = sanitizeWritingPersona(parsed?.persona);
+  if (!persona && Array.isArray(parsed?.accounts)) {
+    const firstWithPersona = parsed.accounts.find((a: any) => a?.persona);
+    if (firstWithPersona?.persona) {
+      persona = sanitizeWritingPersona(firstWithPersona.persona);
+    }
+  }
+
+  return { stories, ...(persona ? { persona } : {}) };
+}
+
+export async function readLocalDb(): Promise<LocalDatabaseSchema> {
+  assertSafeLocalPath(LOCAL_DB_PATH, LOCAL_DATA_DIR);
+  await fs.promises.mkdir(LOCAL_DATA_DIR, { recursive: true });
+  try {
+    const raw = await fs.promises.readFile(LOCAL_DB_PATH, 'utf-8');
+    return normalizeLocalDbPayload(JSON.parse(raw));
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') {
+      const initial: LocalDatabaseSchema = { stories: [] };
+      await fs.promises.writeFile(LOCAL_DB_PATH, JSON.stringify(initial, null, 2), 'utf-8');
+      return initial;
+    }
+    throw err;
+  }
+}
+
+export function mutateLocalDb<T>(mutator: (db: LocalDatabaseSchema) => Promise<T> | T): Promise<T> {
+  const next = localDbQueue.then(async () => {
+    const db = await readLocalDb();
+    const result = await mutator(db);
+    assertSafeLocalPath(LOCAL_DB_PATH, LOCAL_DATA_DIR);
+    const tmpPath = path.resolve(LOCAL_DATA_DIR, `workbench-db.${process.pid}.tmp`);
+    assertSafeLocalPath(tmpPath, LOCAL_DATA_DIR);
+    await fs.promises.writeFile(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+    await fs.promises.rename(tmpPath, LOCAL_DB_PATH);
+    return result;
+  });
+  localDbQueue = next.catch(() => {});
+  return next;
 }
 
 /**

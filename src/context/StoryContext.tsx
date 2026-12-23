@@ -1,8 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
-  CreatorProfile,
   GitSyncStatus,
-  LocalAccountSummary,
   LocalSaveStatus,
   StoryProject,
   StoryStyleMode,
@@ -10,32 +8,6 @@ import {
   WritingPersona,
 } from '../types/story';
 import { DEFAULT_API_CONFIG, DEFAULT_PERSONA, DEFAULT_PROJECT, STYLE_MODES } from '../data/defaultData';
-
-interface RegisterLocalParams {
-  username: string;
-  password: string;
-  displayName?: string;
-  defaultAuthorName?: string;
-  defaultWeChatAccount?: string;
-  preferredMode?: StoryStyleMode;
-  migrateCurrentDrafts?: boolean;
-}
-
-interface LoginLocalParams {
-  username: string;
-  password: string;
-  mergeGuestDrafts?: boolean;
-}
-
-interface UpdateLocalProfileParams {
-  displayName?: string;
-  defaultAuthorName?: string;
-  defaultWeChatAccount?: string;
-  preferredMode?: StoryStyleMode;
-  githubRepoFullName?: string;
-  currentPassword?: string;
-  newPassword?: string;
-}
 
 interface StoryContextType {
   currentProject: StoryProject;
@@ -60,17 +32,9 @@ interface StoryContextType {
   importAllWorkspaceBackup: (file: File) => Promise<{ ok: boolean; count: number; error?: string }>;
   mergePulledProjects: (pulled: StoryProject[]) => number;
   resetToDemo: () => void;
-  // 100% Local Account & Disk Storage
-  localAccount: CreatorProfile | null;
-  localAuthReady: boolean;
-  localAccountsList: LocalAccountSummary[];
+  // Direct local disk persistence status
   saveStatus: LocalSaveStatus;
   saveError: string;
-  refreshLocalAccounts: () => Promise<void>;
-  registerLocalAccount: (params: RegisterLocalParams) => Promise<CreatorProfile>;
-  loginLocalAccount: (params: LoginLocalParams) => Promise<CreatorProfile>;
-  logoutLocalAccount: () => Promise<void>;
-  updateAccountProfile: (updates: UpdateLocalProfileParams) => Promise<CreatorProfile>;
   syncNowToLocalDisk: () => Promise<void>;
   // Beginner / Pro UX mode & Personal Writing Persona
   isProMode: boolean;
@@ -84,14 +48,12 @@ interface StoryContextType {
   refreshGitStatus: () => Promise<void>;
 }
 
-const STORAGE_KEY_GUEST_PROJECTS = 'wechat_story_workbench_projects_v1';
+const STORAGE_KEY_PROJECTS = 'wechat_story_workbench_projects_v1';
 const STORAGE_KEY_CURRENT_ID = 'wechat_story_workbench_current_id_v1';
 const STORAGE_KEY_API_CONFIG = 'wechat_story_workbench_api_config_v1';
 const STORAGE_KEY_GITHUB_REPO = 'wechat_story_workbench_gh_repo_v1';
 const STORAGE_KEY_PERSONA = 'wechat_story_workbench_persona_v1';
 const STORAGE_KEY_PRO_MODE = 'wechat_story_workbench_pro_mode_v1';
-
-const getAccountStorageKey = (uid: string) => `wechat_story_workbench_projects_acc_${uid}`;
 
 const StoryContext = createContext<StoryContextType | null>(null);
 
@@ -172,9 +134,22 @@ function readProjectsFromLocalStorage(key: string): StoryProject[] | null {
   return null;
 }
 
+function readPersonaFromLocalStorage(): WritingPersona {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_PERSONA);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        return { ...DEFAULT_PERSONA, ...parsed };
+      }
+    }
+  } catch {}
+  return DEFAULT_PERSONA;
+}
+
 export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [projects, setProjects] = useState<StoryProject[]>(() => {
-    return readProjectsFromLocalStorage(STORAGE_KEY_GUEST_PROJECTS) || [normalizeProject(DEFAULT_PROJECT)];
+    return readProjectsFromLocalStorage(STORAGE_KEY_PROJECTS) || [normalizeProject(DEFAULT_PROJECT)];
   });
 
   const [currentId, setCurrentId] = useState<string>(() => {
@@ -200,15 +175,10 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return current.currentStep || 1;
   });
 
-  // 100% Local Account & Disk Storage state (session token stays in React state memory only)
-  const [localSessionToken, setLocalSessionToken] = useState<string>('');
-  const [localAccount, setLocalAccount] = useState<CreatorProfile | null>(null);
-  const [localAuthReady, setLocalAuthReady] = useState<boolean>(false);
-  const [localAccountsList, setLocalAccountsList] = useState<LocalAccountSummary[]>([]);
   const [saveStatus, setSaveStatus] = useState<LocalSaveStatus>('browser-only');
   const [saveError, setSaveError] = useState<string>('');
 
-  // Beginner vs Pro UX mode (default Beginner = false for zero-friction onboarding)
+  // Beginner vs Pro UX mode
   const [isProMode, setIsProModeState] = useState<boolean>(() => {
     try {
       return localStorage.getItem(STORAGE_KEY_PRO_MODE) === 'true';
@@ -224,21 +194,8 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {}
   };
 
-  // Personal Writing Persona (remembers identity, audience, tone)
-  const [persona, setPersonaState] = useState<WritingPersona>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_PERSONA);
-      if (saved) return { ...DEFAULT_PERSONA, ...JSON.parse(saved) };
-    } catch {}
-    return DEFAULT_PERSONA;
-  });
-
-  const setPersona = (next: WritingPersona) => {
-    setPersonaState(next);
-    try {
-      localStorage.setItem(STORAGE_KEY_PERSONA, JSON.stringify(next));
-    } catch {}
-  };
+  // Personal Writing Persona (auto-persisted to both localStorage and local disk)
+  const [persona, setPersonaState] = useState<WritingPersona>(readPersonaFromLocalStorage);
 
   // Local Git CLI status
   const [gitStatus, setGitStatus] = useState<GitSyncStatus | null>(null);
@@ -254,124 +211,66 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const saveTimerRef = useRef<number | null>(null);
   const projectsRef = useRef<StoryProject[]>(projects);
   projectsRef.current = projects;
-  const localSessionRef = useRef<string>(localSessionToken);
-  localSessionRef.current = localSessionToken;
-  const localAccountRef = useRef<CreatorProfile | null>(localAccount);
-  localAccountRef.current = localAccount;
 
-  const buildLocalHeaders = useCallback((overrideToken?: string, withJson = false): Record<string, string> => {
-    const headers: Record<string, string> = {
-      'X-Requested-With': 'XMLHttpRequest',
-    };
-    if (withJson) {
-      headers['Content-Type'] = 'application/json';
-    }
-    const tok = overrideToken ?? localSessionRef.current;
-    if (tok) {
-      headers['X-Local-Session'] = tok;
-    }
-    return headers;
-  }, []);
-
-  const refreshLocalAccounts = useCallback(async () => {
+  const setPersona = useCallback((next: WritingPersona) => {
+    setPersonaState(next);
     try {
-      const res = await fetch('/api/local/accounts', { credentials: 'include' });
-      const data = await res.json();
-      if (data?.success && Array.isArray(data.accounts)) {
-        setLocalAccountsList(data.accounts);
-      }
-    } catch (err) {
-      console.warn('Failed to fetch local accounts list:', err);
-    }
+      localStorage.setItem(STORAGE_KEY_PERSONA, JSON.stringify(next));
+    } catch {}
+
+    fetch('/api/local/persona', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: next }),
+    }).catch((e) => console.warn('Could not save persona to local disk:', e));
   }, []);
 
-  const hydrateAccountStories = useCallback(
-    async (account: CreatorProfile, overrideToken?: string, mergeGuestDrafts = false) => {
-      setSaveStatus('saving');
-      setSaveError('');
+  // Hydrate personal stories & writing persona straight from local disk on boot (zero login needed)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
       try {
-        const res = await fetch('/api/local/stories', {
-          credentials: 'include',
-          headers: buildLocalHeaders(overrideToken, false),
-        });
+        const res = await fetch('/api/local/stories');
         const data = await res.json();
-        if (!res.ok || !data?.success) {
-          throw new Error(data?.error || '读取本地硬盘故事库失败');
-        }
+        if (cancelled || !res.ok || !data?.success) return;
 
         const diskStories: StoryProject[] = Array.isArray(data.stories)
           ? data.stories.map(normalizeProject)
           : [];
-        const cachedAccountStories = readProjectsFromLocalStorage(getAccountStorageKey(account.uid)) || [];
-        const guestStories = mergeGuestDrafts
-          ? readProjectsFromLocalStorage(STORAGE_KEY_GUEST_PROJECTS) || []
-          : [];
+        const browserStories = readProjectsFromLocalStorage(STORAGE_KEY_PROJECTS) || [];
 
-        let merged = mergeProjectLists(diskStories, cachedAccountStories);
-        if (guestStories.length > 0) {
-          merged = mergeProjectLists(merged, guestStories);
-        }
+        let merged = mergeProjectLists(diskStories, browserStories);
         if (merged.length === 0) {
           merged = [normalizeProject(DEFAULT_PROJECT)];
         }
 
-        // Persist reconciled set back to disk if browser cache or guest drafts added items
-        if (merged.length !== diskStories.length || mergeGuestDrafts || cachedAccountStories.length > 0) {
+        if (merged.length !== diskStories.length || (browserStories.length > 0 && diskStories.length === 0)) {
           const bulkRes = await fetch('/api/local/stories/bulk-sync', {
             method: 'POST',
-            credentials: 'include',
-            headers: buildLocalHeaders(overrideToken, true),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ projects: merged.slice(0, 100) }),
           });
           const bulkData = await bulkRes.json();
-          if (bulkRes.ok && bulkData?.success && Array.isArray(bulkData.stories) && bulkData.stories.length > 0) {
+          if (!cancelled && bulkRes.ok && bulkData?.success && Array.isArray(bulkData.stories) && bulkData.stories.length > 0) {
             merged = bulkData.stories.map(normalizeProject);
           }
         }
 
+        if (cancelled) return;
         setProjects(merged);
         setCurrentId((prev) => (merged.some((p) => p.id === prev) ? prev : merged[0].id));
-        const activeProj = merged.find((p) => p.id === currentId) || merged[0];
-        if (activeProj) {
-          setActiveStepState(activeProj.currentStep || 1);
-        }
-        setSaveStatus('saved');
-      } catch (err: any) {
-        setSaveStatus('error');
-        setSaveError(err?.message || '同步本地硬盘草稿失败');
-      }
-    },
-    [buildLocalHeaders, currentId]
-  );
 
-  // Restore local session via HttpOnly cookie on boot
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      await refreshLocalAccounts();
-      try {
-        const res = await fetch('/api/local/me', { credentials: 'include' });
-        const data = await res.json();
-        if (cancelled) return;
-        if (data?.authenticated && data?.user) {
-          const acc: CreatorProfile = data.user;
-          setLocalAccount(acc);
-          localAccountRef.current = acc;
-          if (acc.githubRepoFullName && !selectedGitHubRepo) {
-            setSelectedGitHubRepoState(acc.githubRepoFullName);
-          }
-          await hydrateAccountStories(acc, undefined, false);
-        } else {
-          setLocalAccount(null);
-          setSaveStatus('browser-only');
+        if (data.persona && typeof data.persona === 'object') {
+          const nextPersona = { ...DEFAULT_PERSONA, ...data.persona };
+          setPersonaState(nextPersona);
+          try {
+            localStorage.setItem(STORAGE_KEY_PERSONA, JSON.stringify(nextPersona));
+          } catch {}
         }
+
+        setSaveStatus('saved');
       } catch {
-        if (!cancelled) {
-          setLocalAccount(null);
-          setSaveStatus('browser-only');
-        }
-      } finally {
-        if (!cancelled) setLocalAuthReady(true);
+        if (!cancelled) setSaveStatus('browser-only');
       }
     })();
 
@@ -380,15 +279,14 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, []);
 
-  // Browser localStorage persistence (isolated per signed-in local account or guest namespace)
+  // Browser localStorage persistence
   useEffect(() => {
-    const key = localAccount ? getAccountStorageKey(localAccount.uid) : STORAGE_KEY_GUEST_PROJECTS;
     try {
-      localStorage.setItem(key, JSON.stringify(projects));
+      localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
     } catch (err) {
       console.warn('Failed to save to localStorage:', err);
     }
-  }, [projects, localAccount]);
+  }, [projects]);
 
   useEffect(() => {
     try {
@@ -396,9 +294,8 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {}
   }, [currentId]);
 
-  // Debounced flush to local server JSON disk storage
+  // Debounced flush to local disk (.local-data/workbench-db.json)
   const flushDirtyToLocalDisk = useCallback(async () => {
-    if (!localAccountRef.current) return;
     const ids = Array.from(dirtyIdsRef.current);
     if (ids.length === 0) return;
 
@@ -410,8 +307,7 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (proj) {
           const res = await fetch(`/api/local/stories/${encodeURIComponent(id)}`, {
             method: 'PUT',
-            credentials: 'include',
-            headers: buildLocalHeaders(undefined, true),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ project: proj }),
           });
           const data = await res.json();
@@ -422,16 +318,14 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dirtyIdsRef.current.delete(id);
       }
       setSaveStatus('saved');
-      refreshLocalAccounts();
     } catch (err: any) {
       setSaveStatus('error');
       setSaveError(err?.message || '写入本地硬盘失败');
     }
-  }, [buildLocalHeaders, refreshLocalAccounts]);
+  }, []);
 
   const scheduleLocalDiskSave = useCallback(
     (projectId: string) => {
-      if (!localAccountRef.current) return;
       dirtyIdsRef.current.add(projectId);
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -443,136 +337,13 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [flushDirtyToLocalDisk]
   );
 
-  const registerLocalAccount = async (params: RegisterLocalParams): Promise<CreatorProfile> => {
-    const initialProjects = params.migrateCurrentDrafts !== false ? projectsRef.current : [];
-    const res = await fetch('/api/local/register', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: JSON.stringify({
-        username: params.username,
-        password: params.password,
-        displayName: params.displayName,
-        defaultAuthorName: params.defaultAuthorName,
-        defaultWeChatAccount: params.defaultWeChatAccount,
-        preferredMode: params.preferredMode,
-        initialProjects,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.success || !data?.user) {
-      throw new Error(data?.error || '创建本地账号失败');
-    }
-
-    const token = data.sessionToken || '';
-    const user: CreatorProfile = data.user;
-    setLocalSessionToken(token);
-    localSessionRef.current = token;
-    setLocalAccount(user);
-    localAccountRef.current = user;
-
-    await hydrateAccountStories(user, token, false);
-    await refreshLocalAccounts();
-    return user;
-  };
-
-  const loginLocalAccount = async (params: LoginLocalParams): Promise<CreatorProfile> => {
-    const res = await fetch('/api/local/login', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: JSON.stringify({
-        username: params.username,
-        password: params.password,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.success || !data?.user) {
-      throw new Error(data?.error || '登录失败，请检查账号或密码');
-    }
-
-    const token = data.sessionToken || '';
-    const user: CreatorProfile = data.user;
-    setLocalSessionToken(token);
-    localSessionRef.current = token;
-    setLocalAccount(user);
-    localAccountRef.current = user;
-
-    if (user.githubRepoFullName) {
-      setSelectedGitHubRepoState(user.githubRepoFullName);
-      try {
-        localStorage.setItem(STORAGE_KEY_GITHUB_REPO, user.githubRepoFullName);
-      } catch {}
-    }
-
-    await hydrateAccountStories(user, token, Boolean(params.mergeGuestDrafts));
-    await refreshLocalAccounts();
-    return user;
-  };
-
-  const logoutLocalAccount = async () => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    if (dirtyIdsRef.current.size > 0 && localAccountRef.current) {
-      await flushDirtyToLocalDisk();
-    }
-
-    try {
-      await fetch('/api/local/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildLocalHeaders(undefined, false),
-      });
-    } catch {}
-
-    setLocalSessionToken('');
-    localSessionRef.current = '';
-    setLocalAccount(null);
-    localAccountRef.current = null;
-    setSaveStatus('browser-only');
-    setSaveError('');
-
-    const guestList =
-      readProjectsFromLocalStorage(STORAGE_KEY_GUEST_PROJECTS) || [normalizeProject(DEFAULT_PROJECT)];
-    setProjects(guestList);
-    setCurrentId(guestList[0].id);
-    setActiveStepState(guestList[0].currentStep || 1);
-  };
-
-  const updateAccountProfile = async (updates: UpdateLocalProfileParams): Promise<CreatorProfile> => {
-    const res = await fetch('/api/local/profile', {
-      method: 'PUT',
-      credentials: 'include',
-      headers: buildLocalHeaders(undefined, true),
-      body: JSON.stringify(updates),
-    });
-    const data = await res.json();
-    if (!res.ok || !data?.success || !data?.user) {
-      throw new Error(data?.error || '更新本地账号资料失败');
-    }
-    setLocalAccount(data.user);
-    localAccountRef.current = data.user;
-    await refreshLocalAccounts();
-    return data.user;
-  };
-
   const syncNowToLocalDisk = async () => {
-    if (!localAccountRef.current) return;
     setSaveStatus('saving');
     setSaveError('');
     try {
       const res = await fetch('/api/local/stories/bulk-sync', {
         method: 'POST',
-        credentials: 'include',
-        headers: buildLocalHeaders(undefined, true),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projects: projectsRef.current.slice(0, 100) }),
       });
       const data = await res.json();
@@ -581,7 +352,6 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       dirtyIdsRef.current.clear();
       setSaveStatus('saved');
-      await refreshLocalAccounts();
     } catch (err: any) {
       setSaveStatus('error');
       setSaveError(err?.message || '同步到本地硬盘失败');
@@ -589,31 +359,12 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const setSelectedGitHubRepo = useCallback(
-    (repoFullName: string) => {
-      setSelectedGitHubRepoState(repoFullName);
-      try {
-        localStorage.setItem(STORAGE_KEY_GITHUB_REPO, repoFullName);
-      } catch {}
-      if (localAccountRef.current) {
-        fetch('/api/local/profile', {
-          method: 'PUT',
-          credentials: 'include',
-          headers: buildLocalHeaders(undefined, true),
-          body: JSON.stringify({ githubRepoFullName: repoFullName }),
-        })
-          .then((r) => r.json())
-          .then((data) => {
-            if (data?.success && data?.user) {
-              setLocalAccount(data.user);
-              localAccountRef.current = data.user;
-            }
-          })
-          .catch((e) => console.warn('Could not save githubRepoFullName to local profile:', e));
-      }
-    },
-    [buildLocalHeaders]
-  );
+  const setSelectedGitHubRepo = useCallback((repoFullName: string) => {
+    setSelectedGitHubRepoState(repoFullName);
+    try {
+      localStorage.setItem(STORAGE_KEY_GITHUB_REPO, repoFullName);
+    } catch {}
+  }, []);
 
   // Local Git CLI status check
   const refreshGitStatus = useCallback(async () => {
@@ -693,8 +444,7 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     initialPatch?: Partial<StoryProject>,
     initialStep?: number
   ) => {
-    const targetMode: StoryStyleMode =
-      mode || localAccount?.preferredMode || currentProject.styleMode || 'urban_realism';
+    const targetMode: StoryStyleMode = mode || currentProject.styleMode || 'urban_realism';
     const modeMeta = STYLE_MODES[targetMode];
     const nowMs = Date.now();
     const targetStep = initialStep || initialPatch?.currentStep || 1;
@@ -740,8 +490,10 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       illustrations: initialPatch?.illustrations || [],
       layoutSettings: {
         ...DEFAULT_PROJECT.layoutSettings,
-        authorName: localAccount?.defaultAuthorName || DEFAULT_PROJECT.layoutSettings.authorName,
-        accountName: localAccount?.defaultWeChatAccount || DEFAULT_PROJECT.layoutSettings.accountName,
+        authorName: currentProject.layoutSettings.authorName || DEFAULT_PROJECT.layoutSettings.authorName,
+        accountName: currentProject.layoutSettings.accountName || DEFAULT_PROJECT.layoutSettings.accountName,
+        theme: currentProject.layoutSettings.theme || DEFAULT_PROJECT.layoutSettings.theme,
+        layoutFormat: currentProject.layoutSettings.layoutFormat || DEFAULT_PROJECT.layoutSettings.layoutFormat,
         ...(initialPatch?.layoutSettings || {}),
       },
       publishAudit: initialPatch?.publishAudit,
@@ -764,13 +516,9 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const deleteProject = (projectId: string) => {
-    if (localAccountRef.current) {
-      fetch(`/api/local/stories/${encodeURIComponent(projectId)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: buildLocalHeaders(undefined, false),
-      }).catch((e) => console.warn('Local disk delete warning:', e));
-    }
+    fetch(`/api/local/stories/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    }).catch((e) => console.warn('Local disk delete warning:', e));
 
     if (projects.length <= 1) {
       resetToDemo();
@@ -828,15 +576,16 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const exportAllWorkspaceBackup = () => {
     const payload = {
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      account: localAccount?.username || 'local-browser',
+      persona,
       projects: projectsRef.current,
     };
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(payload, null, 2));
     const a = document.createElement('a');
     a.setAttribute('href', dataStr);
     const dateTag = new Date().toISOString().slice(0, 10);
-    a.setAttribute('download', `story-workbench-backup-${localAccount?.username || 'local'}-${dateTag}.json`);
+    a.setAttribute('download', `story-workbench-backup-${dateTag}.json`);
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -865,10 +614,12 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCurrentId(normalized[0].id);
       setActiveStepState(normalized[0].currentStep || 1);
 
-      if (localAccountRef.current) {
-        normalized.forEach((p) => dirtyIdsRef.current.add(p.id));
-        await flushDirtyToLocalDisk();
+      if (raw?.persona && typeof raw.persona === 'object') {
+        setPersona({ ...DEFAULT_PERSONA, ...raw.persona });
       }
+
+      normalized.forEach((p) => dirtyIdsRef.current.add(p.id));
+      await flushDirtyToLocalDisk();
       return { ok: true, count: normalized.length };
     } catch (err: any) {
       return { ok: false, count: 0, error: err?.message || '解析备份文件失败' };
@@ -904,16 +655,8 @@ export const StoryProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         importAllWorkspaceBackup,
         mergePulledProjects,
         resetToDemo,
-        localAccount,
-        localAuthReady,
-        localAccountsList,
         saveStatus,
         saveError,
-        refreshLocalAccounts,
-        registerLocalAccount,
-        loginLocalAccount,
-        logoutLocalAccount,
-        updateAccountProfile,
         syncNowToLocalDisk,
         isProMode,
         setIsProMode,

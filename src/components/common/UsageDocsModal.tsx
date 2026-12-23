@@ -230,14 +230,14 @@ export const UsageDocsModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
               <div className="p-4 rounded-xl bg-stone-50 dark:bg-stone-800/40 border border-stone-200 dark:border-stone-800 space-y-2">
                 <h4 className="font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
                   <HardDrive className="w-4 h-4 text-amber-600" />
-                  <span>纯本地账号认证与硬盘持久化</span>
+                  <span>免登录直连本地硬盘持久化</span>
                 </h4>
                 <p className="text-stone-600 dark:text-stone-400">
-                  工作台不依赖任何外部账号系统或云端托管数据库。所有本地注册用户的密码均使用 Node.js <code className="font-mono text-stone-900 dark:text-stone-100">crypto.scrypt</code> 加盐哈希，登录后通过 HMAC-SHA256 签名的 <code className="font-mono text-stone-900 dark:text-stone-100">HttpOnly</code> Cookie 维持会话。
+                  工作台不依赖任何外部账号系统或云端托管数据库，所有故事草稿、写作人设与上传配图均自动实时落盘到本地目录。
                 </p>
                 <ul className="list-disc pl-4 space-y-1 text-stone-600 dark:text-stone-400">
-                  <li>账号与工程同步数据保存在服务器 <code className="font-mono text-stone-900 dark:text-stone-100">.local-data/workbench-db.json</code></li>
-                  <li>浏览器端实时持久化所有草稿，并支持一键导出 / 导入整库 JSON 备份</li>
+                  <li>全部故事草稿与写作人设保存在 <code className="font-mono text-stone-900 dark:text-stone-100">.local-data/workbench-db.json</code></li>
+                  <li>草稿箱内支持一键导出 / 导入整库 JSON 备份，方便换机迁移</li>
                   <li>配合 Git 命令同步功能，可实现「本地硬盘 + 私有 Git 仓库」双保险</li>
                 </ul>
               </div>

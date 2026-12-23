@@ -6,6 +6,9 @@ release/
 coverage/
 .DS_Store
 *.log
+*.pem
+*.key
 .env*
 !.env.example
 .local-data/
+.aistudio/

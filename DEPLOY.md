@@ -16,7 +16,7 @@
 
 ## 方式一：Docker Compose 一键部署（推荐）
 
-容器镜像已内置 `git` 与 `openssh-client`，并自动挂载 `.local-data` 目录持久化账号、草稿、配图与 Git 同步仓库。
+容器镜像已内置 `git` 与 `openssh-client`，并自动挂载 `.local-data` 目录持久化故事草稿、写作人设、配图与 Git 同步仓库。
 
 ### 1. 拉取代码到服务器
 
@@ -146,9 +146,8 @@ sudo certbot --nginx -d 你的实际域名
 4. **若使用 Docker 部署**：取消 `docker-compose.yml` 中 `# - ~/.ssh:/root/.ssh:ro` 的注释后执行 `docker compose up -d`。
 
 ### 3. 数据持久化与定期备份
-所有本地账号、故事草稿、落盘配图与 Git 同步目录均集中在项目根目录的 `.local-data/`：
-- `.local-data/workbench-db.json`：账号与故事数据
-- `.local-data/sessions.json`：登录会话
+所有故事草稿、写作人设、落盘配图与 Git 同步目录均集中在项目根目录的 `.local-data/`：
+- `.local-data/workbench-db.json`：故事草稿与写作人设数据
 - `.local-data/images/`：AI 生成与本地上传的配图
 - `.local-data/git-sync-repo/`：Git 同步工作区
 

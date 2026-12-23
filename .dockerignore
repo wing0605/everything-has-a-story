@@ -1,7 +1,14 @@
 node_modules
 dist
+dist-server
+release
 .local-data
 .git
+.aistudio
 .env
+.env.*
+!.env.example
 *.log
+*.pem
+*.key
 .DS_Store

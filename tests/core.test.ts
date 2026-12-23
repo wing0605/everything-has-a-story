@@ -54,8 +54,9 @@ import {
 } from '../server/services/gitSync.js';
 import {
   mergeStoryListsServer,
-  parseCookies,
   saveDataUrlToLocalDisk,
+  sanitizeWritingPersona,
+  normalizeLocalDbPayload,
 } from '../server/services/localDb.js';
 import { getModeGuidelines, formatPersonaPrompt } from '../server/prompts/styleModes.js';
 import {
@@ -1091,11 +1092,6 @@ test('appUpdater validates semver, GitHub repo slugs, HTTPS download allowlist, 
     );
     assert.equal(installedMeta.repo, 'demo-user/my-story-app');
 
-    // Malformed percent-encoded cookie should never throw URIError
-    const parsedCookies = parseCookies('bad=%E0%A4%A; good=hello%20world');
-    assert.equal(parsedCookies.bad, '%E0%A4%A');
-    assert.equal(parsedCookies.good, 'hello world');
-
     // SVG data URL must be rejected from local image upload
     await assert.rejects(
       () => saveDataUrlToLocalDisk('data:image/svg+xml;base64,PHN2Zy8+'),
@@ -1142,9 +1138,53 @@ test('appUpdater validates semver, GitHub repo slugs, HTTPS download allowlist, 
   }
 });
 
+test('localDb normalizes legacy multi-account workbench-db.json into single-user workspace and sanitizes persona', () => {
+  const sanitized = sanitizeWritingPersona({
+    identity: '  城市独立观察者  ',
+    audience: '职场年轻人',
+    tone: '克制细腻',
+    enabled: 1,
+  });
+  assert.deepEqual(sanitized, {
+    identity: '城市独立观察者',
+    audience: '职场年轻人',
+    tone: '克制细腻',
+    enabled: true,
+  });
+  assert.equal(sanitizeWritingPersona(null), undefined);
 
+  // Legacy format with accounts[] and stories keyed by accountId should merge cleanly without data loss
+  const migrated = normalizeLocalDbPayload({
+    accounts: [
+      { id: 'local-1', persona: sanitized },
+      { id: 'local-2' },
+    ],
+    stories: {
+      'local-1': [
+        { id: 'story-a', updatedAtMs: 1000, title: '旧版 A' },
+        { id: 'story-b', updatedAtMs: 3000, title: '旧版 B' },
+      ],
+      'local-2': [
+        { id: 'story-a', updatedAtMs: 2000, title: '新版 A' },
+        { id: 'story-c', updatedAtMs: 1500, title: '故事 C' },
+      ],
+    },
+  });
 
+  assert.equal(migrated.stories.length, 3);
+  assert.equal(migrated.stories[0].id, 'story-b');
+  assert.equal(migrated.stories[1].id, 'story-a');
+  assert.equal(migrated.stories[1].title, '新版 A');
+  assert.equal(migrated.stories[2].id, 'story-c');
+  assert.deepEqual(migrated.persona, sanitized);
 
-
-
-
+  // Direct single-user flat array format stays intact
+  const direct = normalizeLocalDbPayload({
+    stories: [{ id: 'single-1', updatedAtMs: 5000, title: '单人草稿' }],
+    persona: { identity: '独行写作者', audience: '读者', tone: '平实', enabled: false },
+  });
+  assert.equal(direct.stories.length, 1);
+  assert.equal(direct.stories[0].id, 'single-1');
+  assert.equal(direct.persona?.identity, '独行写作者');
+  assert.equal(direct.persona?.enabled, false);
+});
