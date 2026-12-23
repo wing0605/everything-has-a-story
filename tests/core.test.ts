@@ -29,6 +29,7 @@ import {
   getCroppedImgStyle,
   resolveActiveCoverCrops,
   syncCropCenterToTarget,
+  reconcileCropRectForRatio,
 } from '../src/utils/coverCrop.js';
 import {
   createScheduledDraft,
@@ -100,6 +101,8 @@ import {
 import { DEFAULT_PROJECT } from '../src/data/defaultData.js';
 import {
   computeWeChatCropCoords,
+  readImageDimensions,
+  resolveSafeWeChatCropCoords,
   sanitizeWeChatHtml,
   assertSafeRemoteImageUrl,
   extractWhitelistIpFromError,
@@ -1619,6 +1622,100 @@ test('coverCrop computes exact WeChat 2.35:1 & 1:1 normalized coords, zoom, CSS 
   assert.equal(mismatched.picCrop235_1, undefined);
   assert.equal(mismatched.picCrop1_1, undefined);
 });
+
+test('readImageDimensions & resolveSafeWeChatCropCoords prevent WeChat 53401 on mismatched ratios and tight zooms', () => {
+  // 1. PNG header (1536x1024 - standard GPT landscape output)
+  const pngBuf = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngBuf, 0);
+  pngBuf.writeUInt32BE(1536, 16);
+  pngBuf.writeUInt32BE(1024, 20);
+  assert.deepEqual(readImageDimensions(pngBuf), { width: 1536, height: 1024 });
+
+  // 2. JPEG SOF0 header (1024x1024)
+  const jpegBuf = Buffer.from([
+    0xff, 0xd8, // SOI
+    0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, // APP0 dummy
+    0xff, 0xc0, 0x00, 0x0b, 0x08, // SOF0, len 11, precision 8
+    0x04, 0x00, // height = 1024
+    0x04, 0x00, // width = 1024
+    0x03, 0x01, 0x11, 0x00,
+    0xff, 0xd9, // EOI
+  ]);
+  assert.deepEqual(readImageDimensions(jpegBuf), { width: 1024, height: 1024 });
+
+  // 3. GIF header (900x383)
+  const gifBuf = Buffer.alloc(10);
+  gifBuf.write('GIF89a', 0, 'ascii');
+  gifBuf.writeUInt16LE(900, 6);
+  gifBuf.writeUInt16LE(383, 8);
+  assert.deepEqual(readImageDimensions(gifBuf), { width: 900, height: 383 });
+
+  // 4. WebP VP8X header (1200x675)
+  const webpBuf = Buffer.alloc(30);
+  webpBuf.write('RIFF', 0, 'ascii');
+  webpBuf.write('WEBP', 8, 'ascii');
+  webpBuf.write('VP8X', 12, 'ascii');
+  const wMinus1 = 1200 - 1;
+  const hMinus1 = 675 - 1;
+  webpBuf[24] = wMinus1 & 0xff;
+  webpBuf[25] = (wMinus1 >> 8) & 0xff;
+  webpBuf[26] = (wMinus1 >> 16) & 0xff;
+  webpBuf[27] = hMinus1 & 0xff;
+  webpBuf[28] = (hMinus1 >> 8) & 0xff;
+  webpBuf[29] = (hMinus1 >> 16) & 0xff;
+  assert.deepEqual(readImageDimensions(webpBuf), { width: 1200, height: 675 });
+
+  // 5. Mismatched UI label ('2.35:1') vs actual GPT 1536x1024 pixels must NOT send 0_0_1_1
+  const resolvedDefault = resolveSafeWeChatCropCoords({
+    dims: { width: 1536, height: 1024 },
+    fallbackAspectRatio: '2.35:1',
+    focusY: 'center',
+  });
+  const [x1, y1, x2, y2] = resolvedDefault.pic_crop_235_1.split('_').map(Number);
+  const actual235Ratio = ((x2 - x1) * 1536) / ((y2 - y1) * 1024);
+  assert.ok(Math.abs(actual235Ratio - 2.35) < 0.01, `expected 2.35 ratio, got ${actual235Ratio}`);
+  const [sx1, sy1, sx2, sy2] = resolvedDefault.pic_crop_1_1.split('_').map(Number);
+  const actual11Ratio = ((sx2 - sx1) * 1536) / ((sy2 - sy1) * 1024);
+  assert.ok(Math.abs(actual11Ratio - 1) < 0.01, `expected 1.0 ratio, got ${actual11Ratio}`);
+
+  // 6. Mismatched custom crop (computed from 16:9 placeholder on a 1536x1024 image) gets auto-reconciled
+  const wrong169Crop = computeWeChatCropCoords('16:9', 'top');
+  const repaired = resolveSafeWeChatCropCoords({
+    dims: { width: 1536, height: 1024 },
+    fallbackAspectRatio: '16:9',
+    focusY: 'top',
+    picCrop235_1: wrong169Crop.pic_crop_235_1,
+    picCrop1_1: wrong169Crop.pic_crop_1_1,
+  });
+  assert.equal(repaired.adjusted, true);
+  const [rx1, ry1, rx2, ry2] = repaired.pic_crop_235_1.split('_').map(Number);
+  const repairedRatio = ((rx2 - rx1) * 1536) / ((ry2 - ry1) * 1024);
+  assert.ok(Math.abs(repairedRatio - 2.35) < 0.01);
+
+  // 7. Overly zoomed-in crop (< 470x200 on 1024x1024) gets safely widened to meet WeChat minimum pixels
+  const tinyZoom = resolveSafeWeChatCropCoords({
+    dims: { width: 1024, height: 1024 },
+    fallbackAspectRatio: '1:1',
+    focusY: 'center',
+    picCrop235_1: '0.35_0.43617_0.65_0.56383', // 307x131 px -> too small for WeChat!
+  });
+  assert.equal(tinyZoom.adjusted, true);
+  const [tx1, ty1, tx2, ty2] = tinyZoom.pic_crop_235_1.split('_').map(Number);
+  assert.ok((tx2 - tx1) * 1024 >= 469, 'widened 2.35:1 crop width should meet WeChat minimum');
+  assert.ok((ty2 - ty1) * 1024 >= 199, 'widened 2.35:1 crop height should meet WeChat minimum');
+
+  // 8. Frontend reconcileCropRectForRatio fixes a 16:9 rect when real image is 3:2
+  const reconciledFront = reconcileCropRectForRatio(
+    { x1: 0, y1: 0, x2: 1, y2: 0.7565 },
+    1536 / 1024,
+    TARGET_RATIO_235
+  );
+  const frontRatio =
+    ((reconciledFront.x2 - reconciledFront.x1) * 1536) /
+    ((reconciledFront.y2 - reconciledFront.y1) * 1024);
+  assert.ok(Math.abs(frontRatio - TARGET_RATIO_235) < 0.01);
+});
+
 
 
 

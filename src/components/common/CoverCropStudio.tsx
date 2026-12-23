@@ -16,14 +16,18 @@ import {
   NormalizedCropRect,
   TARGET_RATIO_1_1,
   TARGET_RATIO_235,
+  WECHAT_MIN_CROP_1_1_PX,
+  WECHAT_MIN_CROP_235_PX,
   buildDefaultCropRect,
   clampCropRect,
   focusYToObjectPositionClass,
   formatCropRect,
   getCropZoom,
   getCroppedImgStyle,
+  getCroppedPixelSize,
   getMaxCropBoxSize,
   parseCropRect,
+  reconcileCropRectForRatio,
   syncCropCenterToTarget,
   zoomCropRect,
 } from '../../utils/coverCrop';
@@ -113,17 +117,34 @@ export const CoverCropStudio: React.FC<CoverCropStudioProps> = ({
   const dragRef = useRef<DragMode | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
+  // Immediately probe the real cover image dimensions on mount / imageUrl change
+  // so aspect ratio calculations never rely on a placeholder before expanding the editor.
+  useEffect(() => {
+    if (!imageUrl) return;
+    let cancelled = false;
+    const probe = new Image();
+    probe.onload = () => {
+      if (!cancelled && probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        setNaturalSize({ w: probe.naturalWidth, h: probe.naturalHeight });
+      }
+    };
+    probe.src = withBasePath(imageUrl);
+    return () => {
+      cancelled = true;
+    };
+  }, [imageUrl]);
+
   const srcRatio = naturalSize.w / Math.max(1, naturalSize.h);
 
   const rect235 = useMemo(() => {
     const parsed = parseCropRect(picCrop235_1);
-    if (parsed) return parsed;
+    if (parsed) return reconcileCropRectForRatio(parsed, srcRatio, TARGET_RATIO_235);
     return buildDefaultCropRect(srcRatio, TARGET_RATIO_235, focusY, 1);
   }, [picCrop235_1, srcRatio, focusY]);
 
   const rect11 = useMemo(() => {
     const parsed = parseCropRect(picCrop1_1);
-    if (parsed) return parsed;
+    if (parsed) return reconcileCropRectForRatio(parsed, srcRatio, TARGET_RATIO_1_1);
     return buildDefaultCropRect(srcRatio, TARGET_RATIO_1_1, focusY, 1);
   }, [picCrop1_1, srcRatio, focusY]);
 
@@ -400,7 +421,17 @@ export const CoverCropStudio: React.FC<CoverCropStudioProps> = ({
               </span>
             </span>
             <span className="font-mono text-stone-400 tabular-nums">
-              缩放 {activeZoom.toFixed(2)}× · {naturalSize.w}×{naturalSize.h}
+              {(() => {
+                const px = getCroppedPixelSize(displayRect, naturalSize.w, naturalSize.h);
+                const minReq = activeTarget === '235_1' ? WECHAT_MIN_CROP_235_PX : WECHAT_MIN_CROP_1_1_PX;
+                const willUpscale = px.width < minReq.width || px.height < minReq.height;
+                return (
+                  <>
+                    缩放 {activeZoom.toFixed(2)}× · 裁切区 {px.width}×{px.height}
+                    {willUpscale ? '（推送时自动高清适配）' : ''}
+                  </>
+                );
+              })()}
             </span>
           </div>
 

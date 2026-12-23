@@ -299,3 +299,184 @@ export function exportCroppedCoverImage(
     img.src = url;
   });
 }
+
+export const WECHAT_MIN_CROP_235_PX = { width: 470, height: 200 };
+export const WECHAT_MIN_CROP_1_1_PX = { width: 200, height: 200 };
+
+export function getCroppedPixelSize(
+  rect: NormalizedCropRect,
+  naturalW: number,
+  naturalH: number
+): { width: number; height: number } {
+  return {
+    width: Math.max(1, Math.round((rect.x2 - rect.x1) * naturalW)),
+    height: Math.max(1, Math.round((rect.y2 - rect.y1) * naturalH)),
+  };
+}
+
+/**
+ * Ensures an existing normalized crop rect matches `targetRatio` on a real image aspect ratio `srcRatio`.
+ * If the stored rect was computed from a mismatched placeholder ratio (e.g. 16:9 on a 1536x1024 GPT image),
+ * smoothly re-projects it around the same focal center `(cx, cy)`.
+ */
+export function reconcileCropRectForRatio(
+  rect: NormalizedCropRect,
+  srcRatio: number,
+  targetRatio: number
+): NormalizedCropRect {
+  const safeSrc = Number.isFinite(srcRatio) && srcRatio > 0.05 ? srcRatio : 16 / 9;
+  const w = Math.max(0.02, rect.x2 - rect.x1);
+  const h = Math.max(0.02, rect.y2 - rect.y1);
+  const actualRatio = (w * safeSrc) / h;
+  if (Math.abs(actualRatio - targetRatio) / targetRatio <= 0.015) {
+    return clampCropRect(rect, safeSrc, targetRatio);
+  }
+  const { maxW, maxH } = getMaxCropBoxSize(safeSrc, targetRatio);
+  const nextW = clamp(w, maxW / 4, maxW);
+  const nextH = nextW * (maxH / maxW);
+  const cx = (rect.x1 + rect.x2) / 2;
+  const cy = (rect.y1 + rect.y2) / 2;
+  const x1 = clamp(cx - nextW / 2, 0, Math.max(0, 1 - nextW));
+  const y1 = clamp(cy - nextH / 2, 0, Math.max(0, 1 - nextH));
+  return {
+    x1,
+    y1,
+    x2: clamp(x1 + nextW, nextW, 1),
+    y2: clamp(y1 + nextH, nextH, 1),
+  };
+}
+
+/**
+ * Prepares a cover image and its 2.35:1 / 1:1 crop coordinates for WeChat Draft Box API (`draft/add`).
+ * - Reconciles crop boxes against the real loaded `naturalWidth × naturalHeight`
+ * - If the image is WebP or either cropped pixel region is below WeChat's safe pixel minimum
+ *   (e.g. a small uploaded photo or a deeply zoomed-in free crop), proportionally scales the
+ *   cover onto an offscreen canvas as a crisp JPEG so the exact custom crop boxes stay valid
+ *   and never trigger WeChat `errcode 53401`.
+ */
+export function prepareCoverForWeChatPush(
+  rawUrl: string,
+  resolvedLoadUrl: string,
+  options?: {
+    picCrop235_1?: string;
+    picCrop1_1?: string;
+    focusY?: CoverFocusY;
+  }
+): Promise<{
+  coverImageUrl: string;
+  picCrop235_1?: string;
+  picCrop1_1?: string;
+}> {
+  const fallback = {
+    coverImageUrl: rawUrl,
+    picCrop235_1: options?.picCrop235_1,
+    picCrop1_1: options?.picCrop1_1,
+  };
+
+  if (typeof window === 'undefined' || typeof Image === 'undefined' || !rawUrl) {
+    return Promise.resolve(fallback);
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (/^https?:\/\//i.test(resolvedLoadUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
+    const timer = window.setTimeout(() => resolve(fallback), 6000);
+
+    img.onload = () => {
+      window.clearTimeout(timer);
+      const nw = img.naturalWidth;
+      const nh = img.naturalHeight;
+      if (!nw || !nh) {
+        resolve(fallback);
+        return;
+      }
+
+      const srcRatio = nw / nh;
+      const focusY = options?.focusY || 'center';
+      const parsed235 = parseCropRect(options?.picCrop235_1);
+      const parsed11 = parseCropRect(options?.picCrop1_1);
+
+      const rect235 = parsed235
+        ? reconcileCropRectForRatio(parsed235, srcRatio, TARGET_RATIO_235)
+        : buildDefaultCropRect(srcRatio, TARGET_RATIO_235, focusY, 1);
+      const rect11 = parsed11
+        ? reconcileCropRectForRatio(parsed11, srcRatio, TARGET_RATIO_1_1)
+        : buildDefaultCropRect(srcRatio, TARGET_RATIO_1_1, focusY, 1);
+
+      const finalCrop235 = formatCropRect(rect235);
+      const finalCrop11 = formatCropRect(rect11);
+
+      const px235 = getCroppedPixelSize(rect235, nw, nh);
+      const px11 = getCroppedPixelSize(rect11, nw, nh);
+
+      const isWebp =
+        /^data:image\/webp/i.test(rawUrl) || /\.webp(?:$|\?)/i.test(rawUrl);
+      const tooSmallFor235 = px235.width < 600 || px235.height < 255;
+      const tooSmallFor11 = px11.width < 300 || px11.height < 300;
+      const rawTooSmall = nw < 600 || nh < 300;
+
+      if (!isWebp && !tooSmallFor235 && !tooSmallFor11 && !rawTooSmall) {
+        resolve({
+          coverImageUrl: rawUrl,
+          picCrop235_1: finalCrop235,
+          picCrop1_1: finalCrop11,
+        });
+        return;
+      }
+
+      try {
+        // Compute proportional upscale factor so BOTH 2.35:1 and 1:1 cropped areas comfortably exceed WeChat minimums
+        const scaleFor235 = Math.max(900 / Math.max(1, px235.width), 383 / Math.max(1, px235.height));
+        const scaleFor11 = Math.max(400 / Math.max(1, px11.width), 400 / Math.max(1, px11.height));
+        let scale = Math.max(1, scaleFor235, scaleFor11);
+
+        // Keep total pixel count well under WeChat's 6M pixel / 10MB cap (max side 2048px)
+        const maxSide = 2048;
+        if (nw * scale > maxSide) scale = Math.min(scale, maxSide / nw);
+        if (nh * scale > maxSide) scale = Math.min(scale, maxSide / nh);
+
+        const outW = Math.max(1, Math.round(nw * scale));
+        const outH = Math.max(1, Math.round(nh * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ coverImageUrl: rawUrl, picCrop235_1: finalCrop235, picCrop1_1: finalCrop11 });
+          return;
+        }
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, outW, outH);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        resolve({
+          coverImageUrl: dataUrl,
+          picCrop235_1: finalCrop235,
+          picCrop1_1: finalCrop11,
+        });
+      } catch {
+        // Tainted cross-origin canvas fallback: still pass reconciled coords and let server handle it
+        resolve({
+          coverImageUrl: rawUrl,
+          picCrop235_1: finalCrop235,
+          picCrop1_1: finalCrop11,
+        });
+      }
+    };
+
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(fallback);
+    };
+
+    img.src = resolvedLoadUrl;
+  });
+}
+

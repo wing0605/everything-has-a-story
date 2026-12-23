@@ -32,7 +32,8 @@ import { checkWeChatHardLimits, scanWeChatSensitiveWords } from '../../utils/sen
 import { generateAndSaveTextCover } from '../../utils/textCoverGenerator';
 import { STYLE_MODES } from '../../data/defaultData';
 import { CoverCropStudio } from '../common/CoverCropStudio';
-import { resolveActiveCoverCrops } from '../../utils/coverCrop';
+import { prepareCoverForWeChatPush, resolveActiveCoverCrops } from '../../utils/coverCrop';
+import { withBasePath } from '../../utils/assetUrl';
 import { getFreshPublishAudit, hashArticleContent } from '../../utils/publishAuditSync';
 
 interface WeChatDraftPushModalProps {
@@ -642,6 +643,16 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           : undefined;
 
       const cropMatchesLatestCover = coverCropSourceUrl === latestCover.generatedImageUrl;
+      const preparedCover = await prepareCoverForWeChatPush(
+        latestCover.generatedImageUrl,
+        withBasePath(latestCover.generatedImageUrl),
+        {
+          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
+          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
+          focusY: coverFocusY,
+        }
+      );
+
       const res = await fetch('/api/wechat/push-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -650,11 +661,11 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           author: latestAuthor.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
-          coverImageUrl: latestCover.generatedImageUrl,
+          coverImageUrl: preparedCover.coverImageUrl,
           coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
-          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
-          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
+          picCrop235_1: preparedCover.picCrop235_1,
+          picCrop1_1: preparedCover.picCrop1_1,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
           onlyFansCanComment: onlyFansCanComment ? 1 : 0,
@@ -772,6 +783,16 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           : undefined;
 
       const cropMatchesLatestCover = coverCropSourceUrl === latestCover.generatedImageUrl;
+      const preparedCover = await prepareCoverForWeChatPush(
+        latestCover.generatedImageUrl,
+        withBasePath(latestCover.generatedImageUrl),
+        {
+          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
+          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
+          focusY: coverFocusY,
+        }
+      );
+
       const res = await fetch('/api/wechat/schedules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -782,11 +803,11 @@ export const WeChatDraftPushModal: React.FC<WeChatDraftPushModalProps> = ({
           author: latestAuthor.slice(0, 16),
           digest: digestInput.trim().slice(0, 120),
           htmlContent,
-          coverImageUrl: latestCover.generatedImageUrl,
+          coverImageUrl: preparedCover.coverImageUrl,
           coverAspectRatio: latestCover.aspectRatio || '16:9',
           coverFocusY,
-          picCrop235_1: cropMatchesLatestCover ? picCrop235 : undefined,
-          picCrop1_1: cropMatchesLatestCover ? picCrop11 : undefined,
+          picCrop235_1: preparedCover.picCrop235_1,
+          picCrop1_1: preparedCover.picCrop1_1,
           contentSourceUrl: sourceUrlInput.trim() || undefined,
           needOpenComment: needOpenComment ? 1 : 0,
           onlyFansCanComment: onlyFansCanComment ? 1 : 0,
