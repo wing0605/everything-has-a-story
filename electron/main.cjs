@@ -239,6 +239,21 @@ function setupAppMenu(dataRoot) {
         { role: 'toggleDevTools', label: '开发者工具' },
       ],
     },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '检查软件在线更新...',
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.executeJavaScript(
+                "window.dispatchEvent(new CustomEvent('open-online-update'));"
+              ).catch(() => {});
+            }
+          },
+        },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

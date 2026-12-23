@@ -154,9 +154,25 @@ export const Sidebar: React.FC<{
         )}
 
         <div className="pt-2 border-t border-stone-100 dark:border-stone-800 flex items-center justify-between text-2xs text-stone-500">
-          <span className="font-mono tabular-nums">{draft.wordCount || 0} 字</span>
-          <span>·</span>
-          <span>约 {draft.readingTimeMinutes || 1} 分钟</span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono tabular-nums">{draft.wordCount || 0} 字</span>
+            <span>·</span>
+            <span>约 {draft.readingTimeMinutes || 1} 分钟</span>
+          </div>
+          {onOpenUpdate && (
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              className={`font-mono tabular-nums transition-colors ${
+                availableUpdateVersion
+                  ? 'text-amber-700 dark:text-amber-400 font-semibold hover:underline'
+                  : 'text-stone-400 hover:text-amber-700 dark:hover:text-amber-400'
+              }`}
+              title="点击检查软件在线更新"
+            >
+              {availableUpdateVersion ? `新版 v${availableUpdateVersion}` : `v${appVersion}`}
+            </button>
+          )}
         </div>
       </div>
 

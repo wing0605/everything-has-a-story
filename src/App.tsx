@@ -53,6 +53,37 @@ const WorkbenchContent: React.FC = () => {
     }
   }, [isDark]);
 
+  useEffect(() => {
+    const handleOpenUpdate = () => setIsUpdateOpen(true);
+    window.addEventListener('open-online-update', handleOpenUpdate);
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const infoRes = await fetch('/api/updater/info');
+        const info = await infoRes.json();
+        if (cancelled || !infoRes.ok || !info?.success || !info.repo) return;
+        const checkRes = await fetch('/api/updater/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const check = await checkRes.json();
+        if (!cancelled && checkRes.ok && check?.success) {
+          setAvailableUpdateVersion(check.hasUpdate ? check.latestVersion : null);
+        }
+      } catch {
+        // Silent background check; ignore offline or rate-limit errors
+      }
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('open-online-update', handleOpenUpdate);
+    };
+  }, []);
+
   const mobileSteps = [
     { step: 1, label: '01 选题' },
     { step: 2, label: '02 写作' },

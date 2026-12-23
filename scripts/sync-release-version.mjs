@@ -10,7 +10,11 @@ const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
 const candidate = rawArg || String(pkg.version || '1.0.0');
 const match = /^v?(\d+\.\d+\.\d+)/i.exec(candidate);
 const version = match && match[1] !== '0.0.0' ? match[1] : '1.0.0';
-const repo = (process.env.GITHUB_REPOSITORY || process.env.UPDATE_GITHUB_REPO || '').trim();
+const repo = (
+  process.env.GITHUB_REPOSITORY ||
+  process.env.UPDATE_GITHUB_REPO ||
+  'wing0605/everything-has-a-story'
+).trim();
 
 // 1. Update package.json
 pkg.version = version;
