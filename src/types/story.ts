@@ -7,11 +7,18 @@ export type StoryStyleMode =
   | 'finance'
   | 'ai_tutorial';
 
+export interface StyleSampleItem {
+  id: string;
+  title: string;
+  excerpt: string;
+}
+
 export interface WritingPersona {
   identity: string;
   audience: string;
   tone: string;
   enabled: boolean;
+  styleSamples?: StyleSampleItem[];
 }
 
 export interface StyleModeMeta {

@@ -31,6 +31,22 @@ import {
   handleEditorImageFiles,
 } from '../common/RichMarkdownToolbar';
 import { syncPublishAuditAfterDraftChange } from '../../utils/publishAuditSync';
+import { detectAiSmell } from '../../utils/aiSmellDetector';
+
+type VoiceRegisterId = 'casual_chat' | 'plain_reportage' | 'sharp_honest' | 'calm_review';
+
+const VOICE_REGISTER_OPTIONS: { id: VoiceRegisterId; label: string; tip: string }[] = [
+  { id: 'casual_chat', label: '熟人聊天', tip: '大白话短句，像发微信长消息' },
+  { id: 'plain_reportage', label: '克制白描', tip: '只写事实动作原话，零抒情' },
+  { id: 'sharp_honest', label: '犀利直爽', tip: '一针见血带脾气，不打太极' },
+  { id: 'calm_review', label: '冷静复盘', tip: '一线同行口吻，摆账讲实操' },
+];
+
+function getDefaultVoiceRegisterForMode(mode: string): VoiceRegisterId {
+  if (mode === 'life_essay') return 'casual_chat';
+  if (mode === 'practical_guide' || mode === 'finance' || mode === 'ai_tutorial') return 'calm_review';
+  return 'plain_reportage';
+}
 
 interface GoldenOpeningOption {
   styleId: string;
@@ -79,6 +95,16 @@ export const Module2StoryWriter: React.FC = () => {
   const [isWritingStory, setIsWritingStory] = useState(false);
   const [isDeAiRewriting, setIsDeAiRewriting] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
+  const [deAiFeedback, setDeAiFeedback] = useState<string | null>(null);
+  const [voiceRegister, setVoiceRegister] = useState<VoiceRegisterId>(() =>
+    getDefaultVoiceRegisterForMode(currentMode)
+  );
+
+  useEffect(() => {
+    setVoiceRegister(getDefaultVoiceRegisterForMode(currentMode));
+  }, [currentMode]);
+
+  const aiSmellReport = useMemo(() => detectAiSmell(content), [content]);
 
   // Sync local editor buffers whenever draft is replaced externally (e.g. DocumentImportModal, Module 4, or disk hydration)
   useEffect(() => {
@@ -318,6 +344,7 @@ export const Module2StoryWriter: React.FC = () => {
       trendSummary: originalTrendSummary || undefined,
       customNotes,
       styleMode: currentMode,
+      voiceRegister,
       persona,
       apiConfig,
     };
@@ -398,6 +425,7 @@ export const Module2StoryWriter: React.FC = () => {
     }
     setIsDeAiRewriting(true);
     setWriteError(null);
+    setDeAiFeedback(null);
     try {
       const res = await fetch('/api/deai-rewrite', {
         method: 'POST',
@@ -407,6 +435,7 @@ export const Module2StoryWriter: React.FC = () => {
           content,
           userMaterial: originalUserMaterial || undefined,
           styleMode: currentMode,
+          voiceRegister,
           persona,
           apiConfig,
         }),
@@ -414,8 +443,15 @@ export const Module2StoryWriter: React.FC = () => {
       const data = await res.json();
       if (res.ok && data.success && data.content) {
         applyContentWithHistory(data.content);
-        setPolishMessage('已完成全文去AI味精修，不满意可点击右上角「撤销」一键恢复原稿。');
-        setTimeout(() => setPolishMessage(null), 4000);
+        const beforeScore = typeof data.aiSmellBefore === 'number' ? data.aiSmellBefore : null;
+        const afterScore = typeof data.aiSmellAfter === 'number' ? data.aiSmellAfter : null;
+        const msg =
+          beforeScore !== null && afterScore !== null
+            ? `已完成人话改写（AI味指数 ${beforeScore} → ${afterScore}），不满意可点右上角「撤销」恢复原稿。`
+            : '已完成全文去AI味改写，不满意可点右上角「撤销」一键恢复原稿。';
+        setDeAiFeedback(msg);
+        setPolishMessage(msg);
+        setTimeout(() => setPolishMessage(null), 5000);
       } else {
         setWriteError(data.error || '全文去AI味失败，请稍后重试');
       }
@@ -442,6 +478,8 @@ export const Module2StoryWriter: React.FC = () => {
           action,
           storyContext: content.slice(0, 500),
           styleMode: currentMode,
+          voiceRegister,
+          persona,
           apiConfig,
         }),
       });
@@ -765,13 +803,70 @@ export const Module2StoryWriter: React.FC = () => {
                       已锚定你的 {originalUserMaterial.length} 字原稿素材：将直接沿用你的人称、原句细节与口吻往下写，不再另起炉灶瞎编。
                     </div>
                   )}
+                  {persona.enabled && (persona.styleSamples?.filter((s) => s.excerpt.trim().length >= 20).length || 0) > 0 && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/50 border border-amber-700/50 text-[11px] text-amber-200 leading-snug">
+                      已挂载 {persona.styleSamples?.filter((s) => s.excerpt.trim().length >= 20).length} 段个人范文 DNA：起稿、洗稿与划词精修将自动贴合你的真实语感。
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-stone-400">
+                      <span>行文口吻（决定像谁在说话）</span>
+                      <span className="text-stone-300">
+                        {VOICE_REGISTER_OPTIONS.find((v) => v.id === voiceRegister)?.tip}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {VOICE_REGISTER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setVoiceRegister(opt.id)}
+                          title={opt.tip}
+                          className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                            voiceRegister === opt.id
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-stone-800 hover:bg-stone-700 text-stone-300 border border-stone-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <input
                     type="text"
-                    placeholder="特别要求（如：保持第一人称大白话 / 保留我写的具体对话）"
+                    placeholder="特别要求（如：用第一人称大白话 / 少用小标题 / 保留具体对话）"
                     value={customNotes}
                     onChange={(e) => setCustomNotes(e.target.value)}
                     className="w-full px-2.5 py-1.5 text-xs bg-stone-800 dark:bg-stone-900 border border-stone-700 rounded-lg text-white placeholder:text-stone-500 focus:outline-none"
                   />
+                  {content.trim().length >= 50 && (
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                        aiSmellReport.grade === 'heavy'
+                          ? 'bg-rose-950/60 border-rose-700/60 text-rose-200'
+                          : aiSmellReport.grade === 'mild'
+                          ? 'bg-amber-950/50 border-amber-700/50 text-amber-200'
+                          : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200'
+                      }`}
+                    >
+                      <span>
+                        AI味体检：<strong className="font-mono">{aiSmellReport.score}</strong>/100
+                        {aiSmellReport.issues.length > 0
+                          ? `（扫出 ${aiSmellReport.issues.length} 处AI腔，洗稿将定点清除）`
+                          : '（读感较自然）'}
+                      </span>
+                      {aiSmellReport.issues.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLeftTab('craft')}
+                          className="underline shrink-0 text-amber-300 hover:text-amber-200"
+                        >
+                          查看病句
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       onClick={handleWriteStory}
@@ -785,13 +880,19 @@ export const Module2StoryWriter: React.FC = () => {
                       type="button"
                       onClick={handleDeAiRewrite}
                       disabled={isDeAiRewriting || isWritingStory || content.trim().length < 50}
-                      title="逐段洗掉AI腔、伪文艺词、不是…而是…句式与说教结尾（可随时撤销）"
+                      title="按AI味体检清单逐句拆掉翻译腔、不是…而是…、伪文艺词与说教结尾（可随时撤销）"
                       className="w-full py-2 px-3 bg-stone-700 hover:bg-stone-600 text-stone-100 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40"
                     >
                       <Wand2 className={`w-3.5 h-3.5 text-amber-300 ${isDeAiRewriting ? 'animate-spin' : ''}`} />
-                      <span>{isDeAiRewriting ? '正在洗去AI味...' : '一键全文去AI味'}</span>
+                      <span>{isDeAiRewriting ? '正在定点洗稿...' : '一键洗成人话'}</span>
                     </button>
                   </div>
+                  {deAiFeedback && (
+                    <p className="text-2xs text-emerald-300 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>{deAiFeedback}</span>
+                    </p>
+                  )}
                   {writeError && (
                     <p className="text-2xs text-rose-300 flex items-center gap-1">
                       <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -834,6 +935,56 @@ export const Module2StoryWriter: React.FC = () => {
                       扫读加粗金句：<span className="font-mono font-bold">{breathabilityStats.boldCount}</span> 处
                     </div>
                   </div>
+                </div>
+
+                {/* Live AI-Smell Diagnostic Card */}
+                <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-800/50 border border-stone-200 dark:border-stone-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                      <span>AI 味实时体检</span>
+                      <span
+                        className={`font-mono text-2xs px-1.5 py-0.5 rounded ${
+                          aiSmellReport.grade === 'heavy'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : aiSmellReport.grade === 'mild'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        {aiSmellReport.score}/100
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDeAiRewrite}
+                      disabled={isDeAiRewriting || isWritingStory || content.trim().length < 50}
+                      className="px-2.5 py-1 rounded-md bg-stone-900 dark:bg-amber-600 hover:bg-stone-800 dark:hover:bg-amber-500 text-white text-2xs font-semibold flex items-center gap-1 disabled:opacity-40"
+                    >
+                      <Wand2 className={`w-3 h-3 ${isDeAiRewriting ? 'animate-spin' : ''}`} />
+                      <span>{isDeAiRewriting ? '洗稿中...' : '定点洗成人话'}</span>
+                    </button>
+                  </div>
+                  <p className="text-2xs text-stone-600 dark:text-stone-400">{aiSmellReport.summary}</p>
+                  {aiSmellReport.issues.length > 0 && (
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {aiSmellReport.issues.slice(0, 8).map((iss, i) => (
+                        <div
+                          key={`${iss.category}-${i}`}
+                          className="p-2 rounded-lg bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-700/80 text-2xs space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-rose-700 dark:text-rose-400">
+                              {iss.categoryLabel}
+                            </span>
+                            <span className="font-mono text-stone-500 truncate max-w-[140px]">
+                              {iss.matched}
+                            </span>
+                          </div>
+                          <p className="text-stone-700 dark:text-stone-300 line-clamp-1">{iss.snippet}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* 4 Researched AI Writing Method Triggers */}

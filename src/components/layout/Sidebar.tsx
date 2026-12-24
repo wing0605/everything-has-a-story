@@ -274,12 +274,18 @@ export const Sidebar: React.FC<{
             <div className="flex items-center justify-between text-2xs font-semibold text-stone-800 dark:text-stone-200">
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>我的写作人设</span>
+                <span>写作人设 · 范文 DNA</span>
               </span>
-              <span className="text-amber-600">{persona.enabled ? '已开启' : '未开启'}</span>
+              <span className="text-amber-600">
+                {persona.enabled
+                  ? (persona.styleSamples?.filter((s) => s.excerpt.trim().length >= 20).length || 0) > 0
+                    ? `已挂载 ${persona.styleSamples?.filter((s) => s.excerpt.trim().length >= 20).length} 段`
+                    : '已开启'
+                  : '未开启'}
+              </span>
             </div>
             <div className="text-2xs text-stone-500 truncate">
-              {persona.identity || '点击设置你的口吻与读者'}
+              {persona.identity || '可投喂 1-3 段范文锚定你的真实语感'}
             </div>
           </button>
         )}

@@ -9,11 +9,14 @@ import dotenv from 'dotenv';
 import {
   getModeGuidelines,
   formatPersonaPrompt,
+  formatVoiceRegisterPrompt,
   UNIVERSAL_ANTI_AI_RULES,
   buildUserVoiceAnchoringPrompt,
   type StyleMode,
+  type VoiceRegister,
   type WritingPersona,
 } from './server/prompts/styleModes.js';
+import { detectAiSmell, buildTargetedDeAiChecklist } from './src/utils/aiSmellDetector.js';
 import { getRealTimeHotTrends } from './server/services/hotTrends.js';
 import {
   runWebSearch,
@@ -689,6 +692,36 @@ ${voiceAnchor}
 // -------------------------------------------------------------
 // Endpoint 4: Write Full Draft (Non-streaming & SSE Streaming)
 // -------------------------------------------------------------
+function formatOutlineAsHumanNotes(beats: any, outline: any): string {
+  const lines: string[] = [];
+  if (Array.isArray(outline) && outline.length > 0) {
+    lines.push('【参考写作脉络（只用来串事情，千万别照抄提纲里的书面腔，也不要机械凑成字数齐整的四段模板）】：');
+    outline.forEach((b: any, idx: number) => {
+      const titlePart = String(b?.title || '').trim();
+      const actionPart = String(b?.action || '').trim();
+      const detailPart = String(b?.sensoryDetails || '').trim();
+      const seg = [
+        `${idx + 1}. ${titlePart || `第${idx + 1}部分`}`,
+        actionPart ? `要写的事：${actionPart}` : '',
+        detailPart ? `要带上的具体细节：${detailPart}` : '',
+      ]
+        .filter(Boolean)
+        .join('；');
+      lines.push(seg);
+    });
+  } else if (beats && typeof beats === 'object') {
+    const parts = [
+      beats.setup ? `开头切入：${beats.setup}` : '',
+      beats.confrontation ? `中间展开：${beats.confrontation}` : '',
+      beats.resolution ? `收尾落点：${beats.resolution}` : '',
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      lines.push(`【参考故事走向（顺着自然讲，别硬套起承转合书面语）】：\n${parts.join('\n')}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 function buildWriteStoryPayload(body: any) {
   const {
     title,
@@ -702,33 +735,35 @@ function buildWriteStoryPayload(body: any) {
     trendSummary,
     customNotes,
     styleMode = 'urban_realism',
+    voiceRegister,
     persona,
   } = body;
   const modeInfo = getModeGuidelines(styleMode);
   const isTutorial = styleMode === 'ai_tutorial';
   const voiceAnchor = buildUserVoiceAnchoringPrompt(userMaterial || trendSummary);
+  const registerDirective = formatVoiceRegisterPrompt(voiceRegister as VoiceRegister, styleMode);
+  const outlineNotes = formatOutlineAsHumanNotes(beats, outline);
 
-  const systemInstruction = `你是一位文字干净、接地气、像真人亲笔写字一样的微信公众号作者。当前创作模式：【${modeInfo.label}】。
-${modeInfo.writeRules}
+  const systemInstruction = `你是一位文字干净、说话像活人、绝不拿腔拿调的微信公众号作者。当前内容类型：【${modeInfo.label}】。
+${modeInfo.writeRules}${registerDirective}
 
 ${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`;
 
-  const prompt = `请创作完整的微信公众号成稿正文：
+  const prompt = `请像真人亲笔写长文一样，直接写出这篇公众号正文：
 【标题】：${title}
-${angleType ? `【选定角度】：${angleType}` : ''}
+${angleType ? `【切入方向】：${angleType}` : ''}
 【${isTutorial ? '适用对象与核心目标' : '叙述视角与人物'}】：${protagonist}
-${prototypeConnection ? `【素材承接逻辑】：${prototypeConnection}` : ''}
-${coreAtmosphere ? `【重点细节与口吻提示】：${coreAtmosphere}` : ''}
-【结构框架】：${JSON.stringify(beats)}
-${outline && outline.length > 0 ? `【参考四幕细纲】：${JSON.stringify(outline)}` : ''}
+${prototypeConnection ? `【素材承接】：${prototypeConnection}` : ''}
+${coreAtmosphere ? `【要带上的真实细节】：${coreAtmosphere}` : ''}
+${outlineNotes}
 ${voiceAnchor}
 ${customNotes ? `【作者特别要求】：${customNotes}` : ''}
 
-最后检查一遍再落笔：
-1. 绝不用“不是……而是……”、“与其说……不如说……”、三段排比、AI文艺词（褶皱/微光/悄然/治愈/破防/嘴角微微上扬等）。
-2. 如果提供了【作者原始亲笔素材】，务必沿用作者的人称、用词习惯和句子长短，把作者写好的真实内容自然融进文章中并顺着往下写，绝不要洗成满嘴套话的 AI 散文。
-3. 写完具体的事就干脆收尾，严禁最后来一段“总而言之/愿我们都能……”式的作文升华。
-4. 直接输出完整正文，不要输出“好的，以下是正文”之类的开场白或结束语。`;
+落笔前默念 4 条铁律：
+1. 说人话！能用大白话说清楚的事绝不端着写散文，能用“他没吭声”绝不写“沉默在空气中蔓延”。
+2. 零 AI 句式：全文不要出现“不是……而是……”、“与其说……不如说……”、三段排比、高频“当……时”开头、“**关键词**：解释”的 PPT 列表体，也不要出现任何黑名单伪文艺词。
+3. 如果上面有【作者原始亲笔素材】，严格贴着作者原本的人称、说话习惯和句子节奏往下写，把作者原话里的真实细节自然融进去。
+4. 事写完就干脆停住，绝不要在段落结尾或文末硬塞鸡汤金句、人生感悟或“愿我们都能……”。直接输出正文，不要任何开场白或结束语。`;
 
   return { systemInstruction, prompt };
 }
@@ -741,6 +776,9 @@ app.post('/api/write-story', async (req: Request, res: Response) => {
     const { text } = await callUnifiedLLM({
       prompt,
       systemInstruction,
+      temperature: 0.85,
+      presencePenalty: 0.35,
+      frequencyPenalty: 0.25,
       apiConfig,
       usageAction: 'write-story',
       usageActionLabel: '正文生成',
@@ -766,6 +804,9 @@ app.post('/api/write-story-stream', async (req: Request, res: Response) => {
     await streamUnifiedLLM({
       prompt,
       systemInstruction,
+      temperature: 0.85,
+      presencePenalty: 0.35,
+      frequencyPenalty: 0.25,
       apiConfig,
       usageAction: 'write-story-stream',
       usageActionLabel: '流式正文写作',
@@ -786,16 +827,29 @@ app.post('/api/write-story-stream', async (req: Request, res: Response) => {
 // Endpoint 5: Paragraph Polish & Humanizer Tools
 // -------------------------------------------------------------
 app.post('/api/polish-paragraph', async (req: Request, res: Response) => {
-  const { selectedText, action, storyContext, styleMode = 'urban_realism', apiConfig } = req.body as {
+  const {
+    selectedText,
+    action,
+    storyContext,
+    styleMode = 'urban_realism',
+    voiceRegister,
+    persona,
+    apiConfig,
+  } = req.body as {
     selectedText: string;
     action: string;
     storyContext?: string;
     styleMode?: StyleMode;
+    voiceRegister?: VoiceRegister;
+    persona?: WritingPersona;
     apiConfig?: UniversalApiConfig;
   };
 
   const modeInfo = getModeGuidelines(styleMode);
   const instruction = modeInfo.polishActions[action] || modeInfo.polishActions.remove_ai_flavour;
+  const registerDirective = formatVoiceRegisterPrompt(voiceRegister, styleMode);
+  const paragraphDiagnosis =
+    action === 'remove_ai_flavour' ? buildTargetedDeAiChecklist(detectAiSmell(selectedText || '')) : '';
 
   const prompt = `当前创作模式：【${modeInfo.label}】
 【上下文背景】：
@@ -803,16 +857,20 @@ ${storyContext ? storyContext.slice(0, 400) + '...' : '公众号长文'}
 
 【待处理原文段落】：
 ${selectedText}
+${paragraphDiagnosis}
 
 【任务要求】：
 ${instruction}
 
-请直接输出修改后的纯文本（若为教程包含Prompt代码块可保留Markdown格式），不要添加任何解释性前缀。`;
+请直接输出修改后的纯文本（若为教程包含Prompt代码块可保留Markdown格式），像真人随手写出来的话一样自然，不要添加任何解释性前缀。`;
 
   try {
     const { text } = await callUnifiedLLM({
       prompt,
-      systemInstruction: `你是擅长把生硬 AI 文字改写成自然真人口吻的资深文字编辑。\n\n${UNIVERSAL_ANTI_AI_RULES}`,
+      systemInstruction: `你是专把生硬 AI 稿改回真人大白话的资深文字编辑。${registerDirective}\n\n${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`,
+      temperature: 0.82,
+      presencePenalty: 0.3,
+      frequencyPenalty: 0.25,
       apiConfig,
       usageAction: 'polish-paragraph',
       usageActionLabel: '段落润色',
@@ -825,7 +883,7 @@ ${instruction}
 });
 
 // -------------------------------------------------------------
-// Endpoint 5.5: Full-Article Humanizer / De-AI Rewrite
+// Endpoint 5.5: Full-Article Humanizer / De-AI Rewrite (Diagnostic-Guided)
 // -------------------------------------------------------------
 app.post('/api/deai-rewrite', async (req: Request, res: Response) => {
   const {
@@ -833,6 +891,7 @@ app.post('/api/deai-rewrite', async (req: Request, res: Response) => {
     content,
     userMaterial,
     styleMode = 'urban_realism',
+    voiceRegister,
     persona,
     apiConfig,
   } = req.body as {
@@ -840,6 +899,7 @@ app.post('/api/deai-rewrite', async (req: Request, res: Response) => {
     content?: string;
     userMaterial?: string;
     styleMode?: StyleMode;
+    voiceRegister?: VoiceRegister;
     persona?: WritingPersona;
     apiConfig?: UniversalApiConfig;
   };
@@ -851,34 +911,50 @@ app.post('/api/deai-rewrite', async (req: Request, res: Response) => {
 
   const modeInfo = getModeGuidelines(styleMode);
   const voiceAnchor = buildUserVoiceAnchoringPrompt(userMaterial);
+  const registerDirective = formatVoiceRegisterPrompt(voiceRegister, styleMode);
+  const beforeReport = detectAiSmell(cleanContent);
+  const targetedChecklist = buildTargetedDeAiChecklist(beforeReport);
 
-  const systemInstruction = `你是一位专治“AI腔、翻译腔、鸡汤腔”的资深中文杂志文字编辑。当前体裁：【${modeInfo.label}】。
-你的任务不是重写一个新故事，而是把下面这篇稿子里所有的 AI 痕迹彻底洗掉，改成自然、平实、有呼吸感的真人亲笔文字。
+  const systemInstruction = `你是一位以“毒辣砍废话、把 AI 腔彻底改成人话”著称的资深中文编辑。当前体裁：【${modeInfo.label}】。
+你的工作不是润色得更“华丽”，恰恰相反——是把华而不实、拿腔拿调、像机器翻译或语文作文的句子全部剥掉，改成真人脱口而出、读着顺嘴、有生活毛边的实在中文。${registerDirective}
 
 ${UNIVERSAL_ANTI_AI_RULES}${formatPersonaPrompt(persona)}`;
 
-  const prompt = `请对下面这篇公众号文章做一次彻底的「去 AI 味精修」：
+  const prompt = `请对下面这篇公众号文章做一次彻底的「去 AI 味、改回人话」深度改稿：
 【文章标题】：${title || '未命名稿件'}
-${voiceAnchor}
+${voiceAnchor}${targetedChecklist}
 
-【待去 AI 味的当前全文】：
+【待洗稿的当前全文】：
 ${cleanContent}
 
-【改稿要求】：
-1. 逐段检查并清除所有 AI 套话、伪文艺词、高频“不是……而是……”/“与其说……不如说……”、三段排比、结尾说教升华、以及生硬的段尾总结句。
-2. 保留原有的核心事实、人物/逻辑顺序和大致篇幅；如果有【作者原始亲笔素材】，请把全文的口吻、用词习惯和句子节奏向作者原稿靠拢。
-3. **严格保留原文中已有的 Markdown 图片 \`![...](...)\`、\`[插图N]\` 占位符、表格和代码块内容不变**，不要删掉任何图片标记。
-4. 直接输出改好的完整正文，不要输出任何开场白、修改说明或结束语。`;
+【逐句改稿硬要求】：
+1. **彻底重写句式，不要只换近义词**：把“当……时”、“一种XX感袭来”、“不是……而是……”、“与其说……不如说……”、“不仅……而且……”、“一方面……另一方面……”全部拆成直白的中文短句。
+2. **狠砍垫话与总结句**：把多余的“其实、说到底、本质上、值得注意的是、不可否认、总而言之”直接删掉；把每个小节末尾生硬拔高的金句和结尾说教鸡汤全部删掉，让文章在具体事实或细节处自然落地。
+3. **拆掉 PPT 列表腔**：如果有满屏“**关键词**：解释”的汇报体，改成自然连贯的口语段落（教程类可保留必要的步骤和代码块）。
+4. **保真与保护**：保留原有的核心事实、人物/逻辑顺序和大致篇幅；如果有【作者原始亲笔素材】，口吻必须向作者原稿靠拢。**严格保留原文中已有的 Markdown 图片 \`![...](...)\`、\`[插图N]\` 占位符、表格和代码块内容不变**，不要删掉任何图片标记。
+5. 直接输出改好的完整正文，不要输出任何开场白、修改说明或结束语。`;
 
   try {
     const { text } = await callUnifiedLLM({
       prompt,
       systemInstruction,
+      temperature: 0.84,
+      presencePenalty: 0.35,
+      frequencyPenalty: 0.25,
       apiConfig,
       usageAction: 'deai-rewrite',
       usageActionLabel: '全文去AI味',
     });
-    return res.json({ success: true, content: text.trim() });
+    const cleaned = text.trim();
+    const afterReport = detectAiSmell(cleaned);
+    return res.json({
+      success: true,
+      content: cleaned,
+      aiSmellBefore: beforeReport.score,
+      aiSmellAfter: afterReport.score,
+      issuesBefore: beforeReport.issues.length,
+      issuesAfter: afterReport.issues.length,
+    });
   } catch (error: any) {
     const formatted = formatApiError(error);
     return res.status(formatted.status).json({ success: false, error: formatted.message });

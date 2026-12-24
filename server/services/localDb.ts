@@ -4,11 +4,18 @@ import path from 'path';
 import { getLocalDataDir } from './runtimePaths.js';
 import { appFetch } from './httpFetch.js';
 
+export interface LocalStyleSampleItem {
+  id: string;
+  title: string;
+  excerpt: string;
+}
+
 export interface LocalWritingPersona {
   identity: string;
   audience: string;
   tone: string;
   enabled: boolean;
+  styleSamples?: LocalStyleSampleItem[];
 }
 
 export interface LocalDatabaseSchema {
@@ -31,11 +38,27 @@ function assertSafeLocalPath(targetPath: string, baseDir: string) {
 
 export function sanitizeWritingPersona(input: any): LocalWritingPersona | undefined {
   if (!input || typeof input !== 'object') return undefined;
+  const rawSamples = Array.isArray(input.styleSamples) ? input.styleSamples : [];
+  const styleSamples: LocalStyleSampleItem[] = [];
+  for (const item of rawSamples) {
+    if (!item || typeof item !== 'object') continue;
+    const excerpt = typeof item.excerpt === 'string' ? item.excerpt.trim().slice(0, 1200) : '';
+    if (!excerpt) continue;
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `sample-${styleSamples.length + 1}`;
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 60) : '';
+    styleSamples.push({ id, title, excerpt });
+    if (styleSamples.length >= 3) break;
+  }
+
   return {
     identity: typeof input.identity === 'string' ? input.identity.trim().slice(0, 120) : '',
     audience: typeof input.audience === 'string' ? input.audience.trim().slice(0, 120) : '',
     tone: typeof input.tone === 'string' ? input.tone.trim().slice(0, 160) : '',
     enabled: Boolean(input.enabled),
+    ...(styleSamples.length > 0 ? { styleSamples } : {}),
   };
 }
 

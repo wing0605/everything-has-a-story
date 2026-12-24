@@ -32,6 +32,10 @@ import {
   reconcileCropRectForRatio,
 } from '../src/utils/coverCrop.js';
 import {
+  detectAiSmell,
+  buildTargetedDeAiChecklist,
+} from '../src/utils/aiSmellDetector.js';
+import {
   createScheduledDraft,
   listScheduledDrafts,
   updateScheduledDraft,
@@ -82,6 +86,7 @@ import {
 import {
   getModeGuidelines,
   formatPersonaPrompt,
+  formatVoiceRegisterPrompt,
   UNIVERSAL_ANTI_AI_RULES,
   buildUserVoiceAnchoringPrompt,
 } from '../server/prompts/styleModes.js';
@@ -1715,6 +1720,65 @@ test('readImageDimensions & resolveSafeWeChatCropCoords prevent WeChat 53401 on 
     ((reconciledFront.y2 - reconciledFront.y1) * 1024);
   assert.ok(Math.abs(frontRatio - TARGET_RATIO_235) < 0.01);
 });
+
+test('aiSmellDetector catches heavy AI prose clichés/structures and scores natural human prose cleanly', () => {
+  const heavyAiText = `在这个快节奏的时代，当夜幕降临的时候，城市的褶皱里空气中弥漫着一种难以言说的焦虑。
+当他推开门的时候，他深吸一口气，嘴角微微上扬，缓缓开口。
+值得注意的是，这不仅是一次失误，而且不是能力不足，而是底层逻辑出了问题。
+总而言之，这背后折射出的是成年人的崩溃，愿我们都能学会与自己和解。`;
+
+  const heavyReport = detectAiSmell(heavyAiText);
+  assert.equal(heavyReport.grade, 'heavy');
+  assert.ok(heavyReport.score >= 50, `expected heavy AI score >= 50, got ${heavyReport.score}`);
+  assert.ok(heavyReport.issues.length >= 6, `expected >= 6 flagged issues, got ${heavyReport.issues.length}`);
+
+  const checklist = buildTargetedDeAiChecklist(heavyReport);
+  assert.ok(checklist.includes('城市的褶皱') || checklist.includes('不是'));
+
+  const naturalHumanText = `晚上十一点多回到出租屋，鞋都没脱就在沙发上干坐了十分钟。
+冰箱里只剩半盒凉掉的炒饭，我懒得热，倒了杯白开水喝完就去洗漱了。
+楼下那家打印店上个月换成了卖卤味的，老板去哪儿了我也不知道，前两天清手机内存，把以前存的报错截图也顺手删了。`;
+
+  const naturalReport = detectAiSmell(naturalHumanText);
+  assert.equal(naturalReport.grade, 'natural');
+  assert.equal(naturalReport.score, 0);
+  assert.equal(naturalReport.issues.length, 0);
+
+  const registerPrompt = formatVoiceRegisterPrompt('casual_chat', 'life_essay');
+  assert.ok(registerPrompt.includes('熟人聊天'));
+  assert.ok(UNIVERSAL_ANTI_AI_RULES.includes('❌ AI腔') && UNIVERSAL_ANTI_AI_RULES.includes('✅ 真人'));
+});
+
+test('WritingPersona styleSamples sanitize cleanly and inject Few-Shot Style DNA into prompts', () => {
+  const sanitized = sanitizeWritingPersona({
+    identity: '普通上班族',
+    audience: '25-40岁读者',
+    tone: '大白话',
+    enabled: true,
+    styleSamples: [
+      { id: 's1', title: '我的随笔', excerpt: '   晚上十一点回到家，懒得开大灯，就借着阳台透进来的路灯光把鞋踢了。这周连着加了三天班，脑子像塞了一团湿棉花。   ' },
+      { id: 's2', title: '空白应丢弃', excerpt: '   ' },
+      { id: 's3', title: '样文2', excerpt: '我从来不信什么一夜暴富的秘籍，真能把小日子过顺的，往往就是每天记两笔账、少买几样冲动消费的东西。' },
+      { id: 's4', title: '样文3', excerpt: '前两天跟老周吃饭，他说现在最怕开那种两小时没结论的会，听得我直点头。' },
+      { id: 's5', title: '超过3段应截断', excerpt: '这一段超过上限了，不应被保留在最终持久化数据里。' },
+    ],
+  });
+
+  assert.ok(sanitized);
+  assert.equal(sanitized.styleSamples?.length, 3, 'should drop empty samples and cap at 3');
+  assert.equal(sanitized.styleSamples?.[0]?.title, '我的随笔');
+
+  const promptBlock = formatPersonaPrompt(sanitized);
+  assert.ok(promptBlock.includes('作者个人范文 DNA'));
+  assert.ok(promptBlock.includes('范文样段 1（我的随笔）'));
+  assert.ok(promptBlock.includes('脑子像塞了一团湿棉花'));
+  assert.ok(promptBlock.includes('绝不可照抄样文中的具体故事事实或人名'));
+
+  // Disabled persona returns empty string even with samples
+  assert.equal(formatPersonaPrompt({ ...sanitized, enabled: false }), '');
+});
+
+
 
 
 

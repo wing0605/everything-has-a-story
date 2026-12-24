@@ -755,6 +755,9 @@ export async function callUnifiedLLM(opts: {
   useSearch?: boolean;
   searchQuery?: string;
   seed?: number;
+  temperature?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
   apiConfig?: UniversalApiConfig;
   usageAction?: string;
   usageActionLabel?: string;
@@ -834,16 +837,48 @@ export async function callUnifiedLLM(opts: {
       }
 
       const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
-      const response = await appFetch(endpoint, {
+      const resolvedTemp =
+        typeof cfg.universalTemperature === 'number'
+          ? cfg.universalTemperature
+          : typeof opts.temperature === 'number'
+          ? opts.temperature
+          : 0.7;
+      const isReasoningModel = /(?:^|\/)(?:o1|o3|o4|gpt-5|deepseek-reasoner|qwq)/i.test(model);
+      const minimalBody: Record<string, unknown> = {
+        model,
+        messages,
+        temperature: resolvedTemp,
+      };
+      const enrichedBody: Record<string, unknown> = { ...minimalBody };
+      if (!isReasoningModel) {
+        if (typeof opts.presencePenalty === 'number') enrichedBody.presence_penalty = opts.presencePenalty;
+        if (typeof opts.frequencyPenalty === 'number') enrichedBody.frequency_penalty = opts.frequencyPenalty;
+      }
+
+      let response = await appFetch(endpoint, {
         method: 'POST',
         headers,
         signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: typeof cfg.universalTemperature === 'number' ? cfg.universalTemperature : 0.7,
-        }),
+        body: JSON.stringify(enrichedBody),
       });
+
+      // Fallback if strict relay / reasoning model rejects penalty params or temperature
+      if (response.status === 400 && enrichedBody !== minimalBody) {
+        const probeParsed = await parseJsonBodySafe(response);
+        const errMsg = probeParsed.ok
+          ? String(probeParsed.data?.error?.message || JSON.stringify(probeParsed.data))
+          : probeParsed.rawText;
+        if (/penalty|temperature|unsupported|unrecognized|unknown/i.test(errMsg)) {
+          response = await appFetch(endpoint, {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({ model, messages }),
+          });
+        } else {
+          throw new Error(`开放接口请求失败 (400): ${errMsg.slice(0, 200)}`);
+        }
+      }
 
       const parsed = await parseJsonBodySafe(response);
       if (!response.ok) {
@@ -922,6 +957,9 @@ export async function callUnifiedLLM(opts: {
   if (opts.seed !== undefined) {
     config.seed = opts.seed;
   }
+  if (typeof opts.temperature === 'number') {
+    config.temperature = opts.temperature;
+  }
 
   const fullUserPrompt = opts.prompt + searchContext;
   const response = await ai.models.generateContent({
@@ -971,6 +1009,9 @@ export async function callUnifiedLLM(opts: {
 export async function streamUnifiedLLM(opts: {
   prompt: string;
   systemInstruction?: string;
+  temperature?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
   apiConfig?: UniversalApiConfig;
   onChunk: (delta: string) => void;
   usageAction?: string;
@@ -1005,32 +1046,46 @@ export async function streamUnifiedLLM(opts: {
       if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
       const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
-      const baseBody = {
+      const resolvedTemp =
+        typeof cfg.universalTemperature === 'number'
+          ? cfg.universalTemperature
+          : typeof opts.temperature === 'number'
+          ? opts.temperature
+          : 0.7;
+      const isReasoningModel = /(?:^|\/)(?:o1|o3|o4|gpt-5|deepseek-reasoner|qwq)/i.test(model);
+      const baseBody: Record<string, unknown> = {
         model,
         messages,
         stream: true,
-        temperature: typeof cfg.universalTemperature === 'number' ? cfg.universalTemperature : 0.7,
+        temperature: resolvedTemp,
       };
+      const enrichedStreamBody: Record<string, unknown> = {
+        ...baseBody,
+        stream_options: { include_usage: true },
+      };
+      if (!isReasoningModel) {
+        if (typeof opts.presencePenalty === 'number') enrichedStreamBody.presence_penalty = opts.presencePenalty;
+        if (typeof opts.frequencyPenalty === 'number') enrichedStreamBody.frequency_penalty = opts.frequencyPenalty;
+      }
 
       let response = await appFetch(endpoint, {
         method: 'POST',
         headers,
         signal: controller.signal,
-        body: JSON.stringify({
-          ...baseBody,
-          stream_options: { include_usage: true },
-        }),
+        body: JSON.stringify(enrichedStreamBody),
       });
 
-      // Fallback for older OpenAI-compatible gateways that reject `stream_options`
+      // Fallback for older/strict OpenAI-compatible gateways that reject `stream_options` or penalty params
       if (response.status === 400) {
         const errText = await response.text();
-        if (/stream_options|include_usage|unknown|unrecognized/i.test(errText)) {
+        if (/stream_options|include_usage|penalty|temperature|unknown|unrecognized|unsupported/i.test(errText)) {
           response = await appFetch(endpoint, {
             method: 'POST',
             headers,
             signal: controller.signal,
-            body: JSON.stringify(baseBody),
+            body: JSON.stringify(
+              /temperature/i.test(errText) ? { model, messages, stream: true } : baseBody
+            ),
           });
         } else {
           throw new Error(`开放接口流式请求失败 (400): ${errText.slice(0, 200)}`);
@@ -1123,6 +1178,9 @@ export async function streamUnifiedLLM(opts: {
   const config: any = {};
   if (opts.systemInstruction) {
     config.systemInstruction = opts.systemInstruction;
+  }
+  if (typeof opts.temperature === 'number') {
+    config.temperature = opts.temperature;
   }
 
   const stream = await ai.models.generateContentStream({
